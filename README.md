@@ -3,16 +3,23 @@
 Infrastructure for [blog.inovuslabs.org](https://blog.inovuslabs.org): Ghost and MySQL on one IPv6-only AWS Lightsail instance (Mumbai, 1 GB), reached only through a Cloudflare Tunnel. Uploads live in Cloudflare R2, and the database is backed up nightly to a private R2 bucket.
 
 ```mermaid
-%%{init: {"flowchart": {"curve": "basis", "rankSpacing": 50, "nodeSpacing": 45}}}%%
+---
+config:
+  layout: dagre
+  flowchart:
+    curve: basis
+    wrappingWidth: 400
+    rankSpacing: 35
+---
 flowchart TD
     RV[Mend Renovate]:::ops
     GH[GitHub · master]:::ops
     R[Readers]:::user
-    CF[Cloudflare<br/>5-min page cache · HSTS<br/>site.standard rule]:::cf
+    CF[Cloudflare<br/>5-min page cache · HSTS · site.standard rule]:::cf
     H[Lightsail · Mumbai · 1 GB<br/>cloudflared · Ghost · MySQL]:::host
-    BK[(R2 · backups<br/>private · 30 days)]:::data
-    BS[Better Stack<br/>uptime · heartbeat<br/>status.inovuslabs.org]:::alert
-    UP[(R2 · inovus-blogs<br/>public)]:::data
+    BK[(R2 · backups · private · 30 days)]:::data
+    BS[Better Stack<br/>uptime · heartbeat · status.inovuslabs.org]:::alert
+    UP[(R2 · inovus-blogs · public)]:::data
 
     RV -->|Monthly PRs| GH
     GH -->|deploy.sh| H
