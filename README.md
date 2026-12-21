@@ -120,6 +120,7 @@ The host has no inbound ports except SSH from one fixed IPv6 address. Everything
 - **Ghost updates are one-way.** On first boot, a newer Ghost migrates the database, and there is no downgrade. To roll back, first run `restore.sh` with the backup `deploy.sh` took (it leaves Ghost stopped), then merge a pull request that reverts the version bump. The replaced image stays as `inovus-blogs/ghost:previous`.
 - **The `inovus-blogs` bucket is public**, at `blog-assets.inovuslabs.org` and at its r2.dev URL. r2.dev stays on because already-sent newsletters link to it. Backups must never go there; `backup.sh` refuses to.
 - **Ghost stores full image URLs** in posts, revisions and user profiles. If `R2_PUBLIC_URL` ever changes, rewrite the old URLs in the database too.
+- **`master` is protected.** Every change goes through a pull request, admins included, and only one account can merge (Settings → Branches).
 - **Some settings live in Cloudflare, outside this repo.** All are on `blog.inovuslabs.org` unless noted:
   - A rule serves `/.well-known/site.standard.publication` and adds the matching `<link>` tag to every page. Ghost can't serve `/.well-known/` files.
   - A cache rule caches pages for as long as Ghost's `Cache-Control` allows: 5 minutes, set by `caching__frontend__maxAge`. It skips Ghost's admin, members, preview and email paths, and any visitor with a member or staff cookie. Ghost doesn't clear Cloudflare's cache on publish, so a new or edited post can take 5 minutes to show. To show it at once, purge its URL in Cloudflare.
