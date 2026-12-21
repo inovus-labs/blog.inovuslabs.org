@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # A newer Ghost migrates the database on first boot, with no way back: deploy.sh backs up first.
-FROM ghost:6.77.0-alpine
+FROM ghost:6.85.0-alpine
 
 ARG GHOS3_VERSION=3.1.0
 
