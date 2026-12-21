@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Deploys origin/master from your laptop: backup first, then files, images and containers.
+# Deploys origin/master: backup first, then files, images and containers.
+# GitHub Actions runs it on every merge to master; you can also run it from your laptop.
 #   scripts/deploy.sh admin@<host>        (SSH_KEY=~/.ssh/<key> to pick a key)
 # Only committed files are shipped, so .env, dumps/ and backup/ on the host are never touched.
 set -euo pipefail
@@ -7,7 +8,7 @@ cd "$(dirname "$0")/.."
 
 target="${1:?usage: scripts/deploy.sh user@host}"
 site=https://blog.inovuslabs.org
-ssh_opts=(-o BatchMode=yes)
+ssh_opts=(-o BatchMode=yes -o ConnectTimeout=20)
 [ -n "${SSH_KEY:-}" ] && ssh_opts+=(-i "$SSH_KEY" -o IdentitiesOnly=yes)
 fail() { echo "deploy: $*" >&2; exit 1; }
 on_host() { ssh "${ssh_opts[@]}" "$target" "$@"; }
@@ -18,9 +19,12 @@ git fetch --quiet origin master
 rev="$(git rev-parse --short HEAD)"
 
 echo "deploying $rev to $target"
+on_host 'systemctl is-active --quiet inovus-blogs-deploy' </dev/null && fail "a deploy is still running on the host"
 git archive --format=tar HEAD | on_host 'cat > /tmp/inovus-blogs-deploy.tar'
 on_host 'cat > /tmp/inovus-blogs-deploy.sh' <<'REMOTE'
 set -euo pipefail
+exec > /tmp/inovus-blogs-deploy.log 2>&1
+trap 'echo $? > /tmp/inovus-blogs-deploy.status' EXIT
 rev="$1"; tarball=/tmp/inovus-blogs-deploy.tar
 cd /opt/inovus-blogs
 log() { printf '[%s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
@@ -67,7 +71,18 @@ docker image prune -f >/dev/null
 echo "$rev" > .deploy-rev
 docker compose ps --format '{{.Service}}: {{.Status}}'
 REMOTE
-on_host bash /tmp/inovus-blogs-deploy.sh "$rev" </dev/null
+# The host half runs as its own systemd unit, so a dropped SSH connection can't stop it halfway.
+# A GitHub Actions deploy reaches SSH through the tunnel, which restarts when cloudflared updates.
+on_host "rm -f /tmp/inovus-blogs-deploy.status && sudo systemd-run --quiet --collect --unit=inovus-blogs-deploy \
+  --uid=\"\$(id -un)\" --gid=\"\$(id -gn)\" bash /tmp/inovus-blogs-deploy.sh $rev" </dev/null
+result=
+for _ in $(seq 180); do
+  sleep 5
+  result="$(on_host 'cat /tmp/inovus-blogs-deploy.status 2>/dev/null || systemctl is-active inovus-blogs-deploy' </dev/null 2>/dev/null || true)"
+  case "$result" in activ* | '') ;; *) break ;; esac
+done
+on_host 'cat /tmp/inovus-blogs-deploy.log' </dev/null || true
+[ "$result" = 0 ] || fail "the host side failed (${result:-no answer after 15 minutes})"
 
 echo "checking $site"
 code="$(curl -sS -o /dev/null -w '%{http_code}' "$site/")"
