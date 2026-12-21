@@ -96,6 +96,8 @@ The host has no inbound ports except SSH from one fixed IPv6 address. Everything
 
 - [Renovate](https://github.com/apps/renovate) opens a pull request on the 1st of each month for each pinned version with a newer release: Ghost and the adapter in `ghost/Dockerfile`, and MySQL (8.4 releases only), cloudflared and rclone in `docker-compose.yml`.
 - Nothing merges or deploys by itself. Merge the pull request, pull `master`, and run the deploy script (see Operations). It backs up first, then updates files and images, restarts only what changed, and checks the site.
+- The server's Debian packages update themselves: `bootstrap-host.sh` turns on daily security updates. Kernel updates need a reboot, which never happens on its own. Now and then, check for `/var/run/reboot-required`, and if it exists, run `sudo reboot`. The site is down for about a minute, and every container starts again by itself.
+- Docker itself comes from Docker's own package source, which the automatic updates skip. Every month or two, run `sudo apt update && sudo apt upgrade`. Docker's `live-restore` setting keeps the containers running through patch updates; a bigger version jump restarts them briefly.
 - The Ruby theme isn't part of the image or tracked by Renovate. It lives in Ghost's content, like any uploaded theme, and is in every nightly backup. To update it, upload a newer release of [Ruby](https://github.com/TryGhost/Ruby) in Ghost Admin's design settings.
 
 ## Backups
