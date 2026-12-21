@@ -101,7 +101,7 @@ The host has no inbound ports except SSH from one fixed IPv6 address. Everything
 - **Contents:** a gzipped `mysqldump` of the `ghost` database and an archive of themes, settings (routes, redirects) and data. Images aren't included, because they are already in R2.
 - **Location:** `inovus-blogs-backups/ghost/` in R2, with a copy in `dumps/` on the host.
 - **Retention:** 30 days (`BACKUP_KEEP_DAYS`). Old copies are deleted only after a successful upload, so if backups stop, the last good ones stay.
-- **Alerts:** the script pings a Better Stack heartbeat on success and `<URL>/fail` on any error. A missed night raises an incident too.
+- **Alerts:** the script pings a Better Stack heartbeat on success and `<URL>/fail` on any error. A missed night raises an incident too. Better Stack also checks the site itself and shows its uptime on [status.inovuslabs.org](https://status.inovuslabs.org).
 - `pre-migration/` in the same bucket holds the database as it was when the blog moved off Koyeb. Pruning never touches it.
 
 ## Good to know
