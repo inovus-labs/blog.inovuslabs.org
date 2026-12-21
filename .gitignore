@@ -1,0 +1,5 @@
+.env
+backup/
+dumps/
+docs/
+loadtest/results/
