@@ -49,11 +49,14 @@ log "pulling and building images"
 docker compose config --quiet
 docker compose --progress quiet pull mysql cloudflared
 docker compose --progress quiet --profile tools pull rclone
-old_image="$(docker image inspect -f '{{.Id}}' inovus-blogs/ghost:local 2>/dev/null || true)"
+# A replaced Ghost image stays as :previous, for a rollback. It is tagged before the build,
+# because the image store drops an image as soon as it loses its last tag.
+image_id() { docker image inspect -f '{{.Id}}' "inovus-blogs/ghost:$1" 2>/dev/null; }
+[ -z "$(image_id local)" ] || docker image tag inovus-blogs/ghost:local inovus-blogs/ghost:before-deploy
 docker compose --progress quiet build ghost
-# A replaced Ghost image stays as :previous, for a rollback.
-if [ -n "$old_image" ] && [ "$old_image" != "$(docker image inspect -f '{{.Id}}' inovus-blogs/ghost:local)" ]; then
-  docker image tag "$old_image" inovus-blogs/ghost:previous
+if [ -n "$(image_id before-deploy)" ]; then
+  [ "$(image_id before-deploy)" = "$(image_id local)" ] || docker image tag inovus-blogs/ghost:before-deploy inovus-blogs/ghost:previous
+  docker image rm inovus-blogs/ghost:before-deploy >/dev/null
 fi
 
 log "starting containers"
