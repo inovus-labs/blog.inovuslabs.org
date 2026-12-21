@@ -32,7 +32,10 @@ services:
 
   ghost:
     # The Ghost version is pinned in ghost/Dockerfile.
-    build: ./ghost
+    build:
+      context: ./ghost
+      # A provenance attestation gives every build a new image ID, so Ghost would restart on every deploy.
+      provenance: false
     image: inovus-blogs/ghost:local
     container_name: inovus-blogs-ghost
     restart: unless-stopped
