@@ -1,0 +1,42 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "schedule:monthly"],
+  "timezone": "Asia/Kolkata",
+  "labels": ["dependencies"],
+  "ignoreDeps": ["inovus-blogs/ghost"],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "ghos3 storage adapter version in ghost/Dockerfile",
+      "managerFilePatterns": ["/(^|/)Dockerfile$/"],
+      "matchStrings": ["ARG GHOS3_VERSION=(?<currentValue>\\S+)"],
+      "datasourceTemplate": "npm",
+      "depNameTemplate": "ghos3"
+    },
+    {
+      "customType": "regex",
+      "description": "Ruby theme commit in ghost/Dockerfile, following the theme's main branch",
+      "managerFilePatterns": ["/(^|/)Dockerfile$/"],
+      "matchStrings": ["ARG RUBY_THEME_COMMIT=(?<currentDigest>[0-9a-f]{40})"],
+      "datasourceTemplate": "git-refs",
+      "depNameTemplate": "ruby-theme",
+      "packageNameTemplate": "https://github.com/TryGhost/Ruby",
+      "currentValueTemplate": "main"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Stay on the MySQL 8.4 LTS line: MySQL cannot be downgraded",
+      "matchPackageNames": ["mysql"],
+      "allowedVersions": "/^8\\.4\\.\\d+$/"
+    },
+    {
+      "matchPackageNames": ["ghost"],
+      "prBodyNotes": ["A newer Ghost migrates the database on first boot, and there is no downgrade short of restoring a backup. `scripts/deploy.sh` takes one before it changes anything."]
+    },
+    {
+      "matchDepNames": ["ruby-theme"],
+      "prBodyNotes": ["Ghost copies a theme into its content volume only when it is missing there, so deploying this does not change the live theme yet."]
+    }
+  ]
+}

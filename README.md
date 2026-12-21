@@ -57,6 +57,7 @@ The host has no inbound ports except SSH from a fixed IP. Everything runs from `
 | `scripts/deploy.sh` | Deploy `master` from your laptop: back up, update files and images, restart what changed |
 | `systemd/` | Timer that runs `backup.sh` nightly |
 | `loadtest/ghost.js` | k6 stress test |
+| `renovate.json` | Monthly update pull requests for every pinned version |
 
 ## Set up a host
 
@@ -93,6 +94,12 @@ The host has no inbound ports except SSH from a fixed IP. Everything runs from `
 | Backup history | `journalctl -u inovus-blogs-backup --since -3d` |
 | Restore from R2 | `docker compose run --rm rclone copy r2:inovus-blogs-backups/ghost/<file> /dumps/`, then `./scripts/restore.sh dumps/<file>` and `docker compose up -d` |
 | Deploy | From your laptop, with `master` pulled: `SSH_KEY=~/.ssh/<key> ./scripts/deploy.sh admin@<host>` |
+
+## Updates
+
+- [Renovate](https://github.com/apps/renovate) opens a pull request on the 1st of each month for each pinned version with a newer release: Ghost, the adapter and the theme in `ghost/Dockerfile`, and MySQL (8.4 releases only), cloudflared and rclone in `docker-compose.yml`.
+- Nothing merges or deploys by itself. Merge the pull request, pull `master`, and run the deploy script (see Operations). It backs up first, then updates files and images, restarts only what changed, and checks the site.
+- A theme update doesn't reach the live site yet: Ghost copies a theme into its content volume only when it is missing there.
 
 ## Backups
 
