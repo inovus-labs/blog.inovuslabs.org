@@ -98,7 +98,7 @@ services:
     logging: *logging
 
   cloudflared:
-    image: cloudflare/cloudflared:2026.12.1
+    image: cloudflare/cloudflared:2026.12.2
     container_name: inovus-blogs-cloudflared
     restart: unless-stopped
     command: tunnel --no-autoupdate --edge-ip-version 6 run
