@@ -89,7 +89,7 @@ The host has no inbound ports except SSH from one fixed IPv6 address. Everything
 
 ## Updates
 
-- [Renovate](https://github.com/apps/renovate) opens a pull request on the 1st of each month for each pinned version with a newer release: Ghost and the adapter in `ghost/Dockerfile`, and MySQL (8.4 releases only), cloudflared and rclone in `docker-compose.yml`.
+- [Renovate](https://github.com/apps/renovate) opens a pull request on the 1st of each month for each pinned version with a newer release: Ghost and the adapter in `ghost/Dockerfile`, and MySQL (8.4 releases only), cloudflared and rclone in `docker-compose.yml`. It runs as Mend's free Renovate app. Its Dependency Dashboard (issue #1) stays open for good: it lists pending updates, and ticking one there opens its pull request without waiting for the 1st.
 - Nothing merges or deploys by itself. Merge the pull request, pull `master`, and run the deploy script (see Operations). It backs up first, then updates files and images, restarts only what changed, and checks the site.
 - The server's Debian packages update themselves: `bootstrap-host.sh` turns on daily security updates. Kernel updates need a reboot, which never happens on its own. Now and then, check for `/var/run/reboot-required`, and if it exists, run `sudo reboot`. The site is down for about a minute, and every container starts again by itself.
 - Docker itself comes from Docker's own package source, which the automatic updates skip. Every month or two, run `sudo apt update && sudo apt upgrade`. Docker's `live-restore` setting keeps the containers running through patch updates; a bigger version jump restarts them briefly.
