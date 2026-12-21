@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Deploys origin/master from your laptop: backup first, then files, images and containers.
+#   scripts/deploy.sh admin@<host>        (SSH_KEY=~/.ssh/<key> to pick a key)
+# Only committed files are shipped, so .env, dumps/ and backup/ on the host are never touched.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+target="${1:?usage: scripts/deploy.sh user@host}"
+site=https://blog.inovuslabs.org
+ssh_opts=(-o BatchMode=yes)
+[ -n "${SSH_KEY:-}" ] && ssh_opts+=(-i "$SSH_KEY" -o IdentitiesOnly=yes)
+fail() { echo "deploy: $*" >&2; exit 1; }
+on_host() { ssh "${ssh_opts[@]}" "$target" "$@"; }
+
+git fetch --quiet origin master
+[ -z "$(git status --porcelain --untracked-files=no)" ] || fail "uncommitted changes: commit or stash them first"
+[ "$(git rev-parse HEAD)" = "$(git rev-parse origin/master)" ] || fail "HEAD is not origin/master: push or pull first"
+rev="$(git rev-parse --short HEAD)"
+
+echo "deploying $rev to $target"
+git archive --format=tar HEAD | on_host 'cat > /tmp/inovus-blogs-deploy.tar'
+on_host 'cat > /tmp/inovus-blogs-deploy.sh' <<'REMOTE'
+set -euo pipefail
+rev="$1"; tarball=/tmp/inovus-blogs-deploy.tar
+cd /opt/inovus-blogs
+log() { printf '[%s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
+cnf_hash() { grep -v '^[[:space:]]*#' mysql/low-ram.cnf 2>/dev/null | sha256sum; }
+[ -f .env ] || { log "no .env here: set up the host first"; exit 1; }
+
+log "backing up"
+sudo systemctl start inovus-blogs-backup || { log "backup failed, nothing changed"; exit 1; }
+
+log "updating files"
+cnf_before="$(cnf_hash)"
+tar -tf "$tarball" | grep -v '/$' | sort > .deploy-files.new
+# Remove files an earlier deploy shipped that this revision no longer has.
+[ -f .deploy-files ] && comm -23 .deploy-files .deploy-files.new | while IFS= read -r f; do rm -f -- "$f"; done
+tar -xf "$tarball"
+mv .deploy-files.new .deploy-files
+rm -f "$tarball"
+
+units=0
+for u in systemd/*.service systemd/*.timer; do
+  cmp -s "$u" "/etc/systemd/system/${u##*/}" || { sudo install -m 644 "$u" /etc/systemd/system/; units=1; }
+done
+[ "$units" = 0 ] || { sudo systemctl daemon-reload; log "systemd units updated"; }
+
+log "pulling and building images"
+docker compose config --quiet
+docker compose --progress quiet pull mysql cloudflared
+docker compose --progress quiet --profile tools pull rclone
+old_image="$(docker image inspect -f '{{.Id}}' inovus-blogs/ghost:local 2>/dev/null || true)"
+docker compose --progress quiet build ghost
+# A replaced Ghost image stays as :previous, for a rollback.
+if [ -n "$old_image" ] && [ "$old_image" != "$(docker image inspect -f '{{.Id}}' inovus-blogs/ghost:local)" ]; then
+  docker image tag "$old_image" inovus-blogs/ghost:previous
+fi
+
+log "starting containers"
+# Compose doesn't notice a changed bind-mounted file, so a MySQL config change needs a recreate.
+[ "$(cnf_hash)" = "$cnf_before" ] || docker compose --progress quiet up -d --no-deps --force-recreate mysql
+docker compose --progress quiet up -d --wait --wait-timeout 300
+docker image prune -f >/dev/null
+echo "$rev" > .deploy-rev
+docker compose ps --format '{{.Service}}: {{.Status}}'
+REMOTE
+on_host bash /tmp/inovus-blogs-deploy.sh "$rev" </dev/null
+
+echo "checking $site"
+code="$(curl -sS -o /dev/null -w '%{http_code}' "$site/")"
+[ "$code" = 200 ] || fail "$site answered $code"
+img="$(curl -sS "$site/" | grep -o 'https://blog-assets\.inovuslabs\.org/[^"? ]*' | head -n1 || true)"
+[ -z "$img" ] || [ "$(curl -sS -o /dev/null -w '%{http_code}' -I "$img")" = 200 ] || fail "image does not load: $img"
+version="$(curl -sS "$site/ghost/api/admin/site/" | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')"
+echo "ok: $rev is live, Ghost ${version:-unknown}"

@@ -54,6 +54,7 @@ The host has no inbound ports except SSH from a fixed IP. Everything runs from `
 | `scripts/bootstrap-host.sh` | One-time host prep: swap, Docker, log rotation, unattended upgrades |
 | `scripts/restore.sh` | Replace the database from a `.sql` or `.sql.gz` dump |
 | `scripts/backup.sh` | Dump the DB and content, upload to R2, prune old copies |
+| `scripts/deploy.sh` | Deploy `master` from your laptop: back up, update files and images, restart what changed |
 | `systemd/` | Timer that runs `backup.sh` nightly |
 | `loadtest/ghost.js` | k6 stress test |
 
@@ -91,7 +92,7 @@ The host has no inbound ports except SSH from a fixed IP. Everything runs from `
 | Back up now | `sudo systemctl start inovus-blogs-backup` |
 | Backup history | `journalctl -u inovus-blogs-backup --since -3d` |
 | Restore from R2 | `docker compose run --rm rclone copy r2:inovus-blogs-backups/ghost/<file> /dumps/`, then `./scripts/restore.sh dumps/<file>` and `docker compose up -d` |
-| Upgrade Ghost | Back up, change the `FROM` line in `ghost/Dockerfile`, then `docker compose build ghost && docker compose up -d ghost` |
+| Deploy | From your laptop, with `master` pulled: `SSH_KEY=~/.ssh/<key> ./scripts/deploy.sh admin@<host>` |
 
 ## Backups
 
@@ -104,7 +105,7 @@ The host has no inbound ports except SSH from a fixed IP. Everything runs from `
 
 ## Good to know
 
-- **Ghost updates are one-way.** On first boot, a newer Ghost migrates the database, and there is no downgrade. Back up first.
+- **Ghost updates are one-way.** On first boot, a newer Ghost migrates the database, and there is no downgrade. To roll back, first run `restore.sh` with the backup `deploy.sh` took (it leaves Ghost stopped), then revert the version bump, push and deploy. The replaced image stays as `inovus-blogs/ghost:previous`.
 - **The `inovus-blogs` bucket is public**, at `blog-assets.inovuslabs.org` and at its r2.dev URL. r2.dev stays on because already-sent newsletters link to it. Backups must never go there; `backup.sh` refuses to.
 - **Ghost stores full image URLs** in posts, revisions and user profiles. If `R2_PUBLIC_URL` ever changes, rewrite the old URLs in the database too.
 - **One piece lives outside this repo.** A Cloudflare rule on `blog.inovuslabs.org` serves `/.well-known/site.standard.publication` and adds the matching `<link>` tag to every page. Ghost can't serve `/.well-known/` files.
