@@ -76,6 +76,10 @@ services:
       mail__options__auth__user: ${MAIL_USER:?}
       mail__options__auth__pass: ${MAIL_PASSWORD:?}
 
+      # Lets Cloudflare cache pages for anonymous visitors this long. Ghost doesn't purge Cloudflare
+      # on publish, so this is how stale a page can be. Member and staff pages stay private.
+      caching__frontend__maxAge: "300"
+
       logging__transports: '["stdout"]'
       privacy__useUpdateCheck: "false"
       NODE_OPTIONS: --max-old-space-size=${GHOST_NODE_HEAP_MB:-384}
