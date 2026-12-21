@@ -1,0 +1,112 @@
+# Inovus Blogs
+
+Infrastructure for [blog.inovuslabs.org](https://blog.inovuslabs.org): Ghost 6.77 and MySQL 8.4 on one AWS Lightsail instance (Mumbai, 1 GB), reached only through a Cloudflare Tunnel. Uploads live in Cloudflare R2, and the database is backed up nightly to a private R2 bucket.
+
+```mermaid
+flowchart TD
+    %% ── Visitors ────────────────────────────────
+    R[Readers]:::user
+
+    %% ── Cloudflare edge ─────────────────────────
+    CF[Cloudflare<br/>blog.inovuslabs.org]:::cf
+
+    %% ── Lightsail · Mumbai · 1 GB ───────────────
+    T[cloudflared]:::cf
+    G[Ghost 6.77]:::host
+    M[(MySQL 8.4)]:::data
+    B[backup.sh<br/>nightly · 02:00 IST]:::host
+
+    %% ── Cloudflare R2 ───────────────────────────
+    UP[(R2 · inovus-blogs<br/>public · r2.dev)]:::data
+    BK[(R2 · backups<br/>private · 30 days)]:::data
+
+    %% ── Alerting ────────────────────────────────
+    BS[Better Stack<br/>heartbeat]:::alert
+
+    R -->|HTTPS| CF
+    CF -->|Tunnel| T
+    T -->|ghost:2368| G
+    G -->|Posts, members| M
+    G -->|Uploads| UP
+    R -->|Images| UP
+
+    M -.->|mysqldump| B
+    B -.->|DB + content| BK
+    B -.->|OK or /fail| BS
+
+    classDef user  fill:#DBEAFE,stroke:#3B82F6,color:#1E3A8A;
+    classDef cf    fill:#FFE4CC,stroke:#F38020,color:#7C2D12;
+    classDef host  fill:#E5E7EB,stroke:#374151,color:#111827;
+    classDef data  fill:#FEF3C7,stroke:#F59E0B,color:#78350F;
+    classDef alert fill:#6C63FF,stroke:#4F46E5,color:#FFFFFF;
+```
+
+The host has no inbound ports except SSH from a fixed IP. Everything runs from `docker-compose.yml` and one `.env`, so moving to another host is a copy and a restore.
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `docker-compose.yml` | MySQL, Ghost, cloudflared, and an `rclone` tools service used by backups |
+| `.env.example` | Every setting, with where each secret comes from. Copy to `.env` (never committed) |
+| `ghost/Dockerfile` | Ghost image with the [ghos3](https://www.npmjs.com/package/ghos3) R2 storage adapter and the Ruby theme at a pinned commit |
+| `mysql/low-ram.cnf` | MySQL tuning for a 1 GB host |
+| `scripts/bootstrap-host.sh` | One-time host prep: swap, Docker, log rotation, unattended upgrades |
+| `scripts/restore.sh` | Replace the database from a `.sql` or `.sql.gz` dump |
+| `scripts/backup.sh` | Dump the DB and content, upload to R2, prune old copies |
+| `systemd/` | Timer that runs `backup.sh` nightly |
+| `loadtest/ghost.js` | k6 stress test |
+
+## Set up a host
+
+1. Create a Lightsail instance with Debian 13 and the 1 GB plan, in `ap-south-1`. In its firewall, allow only SSH, and only from your IP.
+2. Copy the repo to `/opt/inovus-blogs`, then run `sudo ./scripts/bootstrap-host.sh` and log in again.
+3. `cp .env.example .env && chmod 600 .env`, then fill it in. Generate the two MySQL passwords with `openssl rand -hex 24`.
+4. In Cloudflare, create a tunnel and put its token in `.env`. Add the public hostname `blog.inovuslabs.org` → `http://ghost:2368`. The `blog` DNS record must be a proxied CNAME to `<tunnel-id>.cfargotunnel.com`.
+5. Start MySQL and load the latest backup from R2:
+
+   ```sh
+   mkdir -p dumps               # as your user; Docker would create it as root
+   docker compose run --rm rclone lsf r2:inovus-blogs-backups/ghost/
+   docker compose run --rm rclone copy r2:inovus-blogs-backups/ghost/<ghost-db-….sql.gz> /dumps/
+   docker compose up -d --wait mysql
+   ./scripts/restore.sh dumps/<ghost-db-….sql.gz>
+   docker compose up -d --wait
+   ```
+
+6. Turn on backups:
+
+   ```sh
+   ./scripts/backup.sh          # check both files land in r2:inovus-blogs-backups/ghost/
+   sudo install -m 644 systemd/inovus-blogs-backup.* /etc/systemd/system/
+   sudo systemctl daemon-reload && sudo systemctl enable --now inovus-blogs-backup.timer
+   ```
+
+## Operations
+
+| Task | Command |
+|---|---|
+| Status | `docker compose ps` |
+| Logs | `docker compose logs --tail 200 ghost` |
+| Back up now | `sudo systemctl start inovus-blogs-backup` |
+| Backup history | `journalctl -u inovus-blogs-backup --since -3d` |
+| Restore from R2 | `docker compose run --rm rclone copy r2:inovus-blogs-backups/ghost/<file> /dumps/`, then `./scripts/restore.sh dumps/<file>` and `docker compose up -d` |
+| Upgrade Ghost | Back up, set `GHOST_VERSION` in `.env` and `.env.example`, then `docker compose build ghost && docker compose up -d ghost` |
+
+## Backups
+
+- **Schedule:** every night at 02:00 IST (20:30 UTC). If the server was off then, the backup runs at the next boot.
+- **Contents:** a gzipped `mysqldump` of the `ghost` database and an archive of themes, settings (routes, redirects) and data. Images aren't included, because they are already in R2.
+- **Location:** `inovus-blogs-backups/ghost/` in R2, with a copy in `dumps/` on the host.
+- **Retention:** 30 days (`BACKUP_KEEP_DAYS`). Old copies are deleted only after a successful upload, so if backups stop, the last good ones stay.
+- **Alerts:** the script pings a Better Stack heartbeat on success and `<URL>/fail` on any error. A missed night raises an incident too.
+- `pre-migration/` in the same bucket holds the database as it was when the blog moved off Koyeb. Pruning never touches it.
+
+## Good to know
+
+- **Don't change `GHOST_VERSION` casually.** On boot, a newer Ghost migrates the database, and there is no downgrade. Back up first.
+- **The `inovus-blogs` bucket is public** through r2.dev. Backups must never go there; `backup.sh` refuses to.
+- **One piece lives outside this repo.** A Cloudflare rule on `blog.inovuslabs.org` serves `/.well-known/site.standard.publication` and adds the matching `<link>` tag to every page. Ghost can't serve `/.well-known/` files.
+- **DNS:** a wildcard `*.inovuslabs.org` record exists. If the `blog` record is ever missing, visitors get Netlify 404s. If it points anywhere but the tunnel, they get Cloudflare error 1000.
+- **Capacity:** the plan's CPU is burstable, with a 10% sustained baseline. While burst credit lasts, Ghost serves about 10 uncached pages a second comfortably. Sustained, expect about 1–2. Re-measure with `loadtest/ghost.js` (k6) against a test install with `R2_PATH_PREFIX=loadtest`.
+- **Lost videos:** 10 videos uploaded during the Koyeb era were already gone before the migration, because Koyeb's disk was ephemeral.
