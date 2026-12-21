@@ -1,0 +1,111 @@
+name: inovus-blogs
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  mysql:
+    image: mysql:${MYSQL_VERSION:-8.4.13}
+    container_name: inovus-blogs-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?}
+      MYSQL_DATABASE: ghost
+      MYSQL_USER: ghost
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?}
+      TZ: UTC
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./mysql/low-ram.cnf:/etc/mysql/conf.d/low-ram.cnf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_ROOT_PASSWORD\" mysqladmin ping -h 127.0.0.1 -uroot --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 120s
+    # Under memory pressure the kernel kills Ghost (stateless) before MySQL.
+    oom_score_adj: -500
+    logging: *logging
+
+  ghost:
+    build:
+      context: ./ghost
+      args:
+        GHOST_VERSION: ${GHOST_VERSION:-6.77.0}
+    image: inovus-blogs/ghost:${GHOST_VERSION:-6.77.0}
+    container_name: inovus-blogs-ghost
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      url: ${GHOST_URL:?}
+
+      database__client: mysql
+      database__connection__host: mysql
+      database__connection__port: 3306
+      database__connection__user: ghost
+      database__connection__password: ${MYSQL_PASSWORD:?}
+      database__connection__database: ghost
+
+      # media/files must name the adapter explicitly, otherwise they stay on local disk.
+      storage__active: s3
+      storage__media: s3
+      storage__files: s3
+      storage__s3__bucket: ${R2_BUCKET:?}
+      storage__s3__endpoint: https://${R2_ACCOUNT_ID:?}.r2.cloudflarestorage.com
+      storage__s3__region: auto
+      storage__s3__forcePathStyle: "true"
+      storage__s3__assetHost: ${R2_PUBLIC_URL:?}
+      storage__s3__pathPrefix: ${R2_PATH_PREFIX:-}
+      storage__s3__accessKeyId: ${R2_ACCESS_KEY_ID:?}
+      storage__s3__secretAccessKey: ${R2_SECRET_ACCESS_KEY:?}
+      AWS_REQUEST_CHECKSUM_CALCULATION: WHEN_REQUIRED
+      AWS_RESPONSE_CHECKSUM_VALIDATION: WHEN_REQUIRED
+
+      mail__transport: SMTP
+      mail__from: ${MAIL_FROM:?}
+      mail__options__service: Gmail
+      mail__options__auth__user: ${MAIL_USER:?}
+      mail__options__auth__pass: ${MAIL_PASSWORD:?}
+
+      logging__transports: '["stdout"]'
+      privacy__useUpdateCheck: "false"
+      NODE_OPTIONS: --max-old-space-size=${GHOST_NODE_HEAP_MB:-384}
+    volumes:
+      - ghost-content:/var/lib/ghost/content
+    ports:
+      - "127.0.0.1:2368:2368"
+    healthcheck:
+      # Without X-Forwarded-Proto Ghost answers with a redirect to its https url.
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:2368/ghost/api/admin/site/',{headers:{'X-Forwarded-Proto':'https'},redirect:'manual'}).then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 180s
+    logging: *logging
+
+  cloudflared:
+    image: cloudflare/cloudflared:${CLOUDFLARED_VERSION:-2026.12.1}
+    container_name: inovus-blogs-cloudflared
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?}
+    depends_on:
+      - ghost
+    logging: *logging
+
+networks:
+  default:
+    name: inovus-blogs
+
+volumes:
+  mysql-data:
+    name: inovus-blogs-mysql-data
+  ghost-content:
+    name: inovus-blogs-ghost-content
