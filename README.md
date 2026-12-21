@@ -17,7 +17,7 @@ flowchart TD
     B[backup.sh<br/>nightly · 02:00 IST]:::host
 
     %% ── Cloudflare R2 ───────────────────────────
-    UP[(R2 · inovus-blogs<br/>public · r2.dev)]:::data
+    UP[(R2 · inovus-blogs<br/>public)]:::data
     BK[(R2 · backups<br/>private · 30 days)]:::data
 
     %% ── Alerting ────────────────────────────────
@@ -28,7 +28,7 @@ flowchart TD
     T -->|ghost:2368| G
     G -->|Posts, members| M
     G -->|Uploads| UP
-    R -->|Images| UP
+    R -->|Images ·<br/>blog-assets.inovuslabs.org| UP
 
     M -.->|mysqldump| B
     B -.->|DB + content| BK
@@ -105,7 +105,8 @@ The host has no inbound ports except SSH from a fixed IP. Everything runs from `
 ## Good to know
 
 - **Don't change `GHOST_VERSION` casually.** On boot, a newer Ghost migrates the database, and there is no downgrade. Back up first.
-- **The `inovus-blogs` bucket is public** through r2.dev. Backups must never go there; `backup.sh` refuses to.
+- **The `inovus-blogs` bucket is public**, at `blog-assets.inovuslabs.org` and at its r2.dev URL. r2.dev stays on because already-sent newsletters link to it. Backups must never go there; `backup.sh` refuses to.
+- **Ghost stores full image URLs** in posts, revisions and user profiles. If `R2_PUBLIC_URL` ever changes, rewrite the old URLs in the database too.
 - **One piece lives outside this repo.** A Cloudflare rule on `blog.inovuslabs.org` serves `/.well-known/site.standard.publication` and adds the matching `<link>` tag to every page. Ghost can't serve `/.well-known/` files.
 - **DNS:** a wildcard `*.inovuslabs.org` record exists. If the `blog` record is ever missing, visitors get Netlify 404s. If it points anywhere but the tunnel, they get Cloudflare error 1000.
 - **Capacity:** the plan's CPU is burstable, with a 10% sustained baseline. While burst credit lasts, Ghost serves about 10 uncached pages a second comfortably. Sustained, expect about 1–2. Re-measure with `loadtest/ghost.js` (k6) against a test install with `R2_PATH_PREFIX=loadtest`.
