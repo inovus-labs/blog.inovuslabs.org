@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
-ARG GHOST_VERSION=6.77.0
-FROM ghost:${GHOST_VERSION}-alpine
+# A newer Ghost migrates the database on first boot, with no way back: back up first.
+FROM ghost:6.77.0-alpine
 
 ARG GHOS3_VERSION=3.1.0
 ARG RUBY_THEME_COMMIT=f2d799a83065c1aa28a69c7fe87ffe286644844f

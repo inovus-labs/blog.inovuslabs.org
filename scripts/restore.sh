@@ -47,4 +47,4 @@ mysql_root -t ghost -e "
   SELECT currentVersion AS ghost_db_version FROM migrations ORDER BY id DESC LIMIT 1;
   SELECT locked AS migrations_locked FROM migrations_lock;"
 
-echo "Ghost is stopped. Check GHOST_VERSION, GHOST_URL and R2_PATH_PREFIX in .env, then: docker compose up -d"
+echo "Ghost is stopped. Check GHOST_URL and R2_PATH_PREFIX in .env, and that ghost/Dockerfile is not older than ghost_db_version above, then: docker compose up -d"

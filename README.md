@@ -47,9 +47,9 @@ The host has no inbound ports except SSH from a fixed IP. Everything runs from `
 
 | Path | What it is |
 |---|---|
-| `docker-compose.yml` | MySQL, Ghost, cloudflared, and an `rclone` tools service used by backups |
+| `docker-compose.yml` | MySQL, Ghost, cloudflared, and an `rclone` tools service used by backups. Image versions are pinned here |
 | `.env.example` | Every setting, with where each secret comes from. Copy to `.env` (never committed) |
-| `ghost/Dockerfile` | Ghost image with the [ghos3](https://www.npmjs.com/package/ghos3) R2 storage adapter and the Ruby theme at a pinned commit |
+| `ghost/Dockerfile` | Ghost image with the [ghos3](https://www.npmjs.com/package/ghos3) R2 storage adapter and the Ruby theme. Ghost, the adapter and the theme commit are pinned here |
 | `mysql/low-ram.cnf` | MySQL tuning for a 1 GB host |
 | `scripts/bootstrap-host.sh` | One-time host prep: swap, Docker, log rotation, unattended upgrades |
 | `scripts/restore.sh` | Replace the database from a `.sql` or `.sql.gz` dump |
@@ -91,7 +91,7 @@ The host has no inbound ports except SSH from a fixed IP. Everything runs from `
 | Back up now | `sudo systemctl start inovus-blogs-backup` |
 | Backup history | `journalctl -u inovus-blogs-backup --since -3d` |
 | Restore from R2 | `docker compose run --rm rclone copy r2:inovus-blogs-backups/ghost/<file> /dumps/`, then `./scripts/restore.sh dumps/<file>` and `docker compose up -d` |
-| Upgrade Ghost | Back up, set `GHOST_VERSION` in `.env` and `.env.example`, then `docker compose build ghost && docker compose up -d ghost` |
+| Upgrade Ghost | Back up, change the `FROM` line in `ghost/Dockerfile`, then `docker compose build ghost && docker compose up -d ghost` |
 
 ## Backups
 
@@ -104,7 +104,7 @@ The host has no inbound ports except SSH from a fixed IP. Everything runs from `
 
 ## Good to know
 
-- **Don't change `GHOST_VERSION` casually.** On boot, a newer Ghost migrates the database, and there is no downgrade. Back up first.
+- **Ghost updates are one-way.** On first boot, a newer Ghost migrates the database, and there is no downgrade. Back up first.
 - **The `inovus-blogs` bucket is public**, at `blog-assets.inovuslabs.org` and at its r2.dev URL. r2.dev stays on because already-sent newsletters link to it. Backups must never go there; `backup.sh` refuses to.
 - **Ghost stores full image URLs** in posts, revisions and user profiles. If `R2_PUBLIC_URL` ever changes, rewrite the old URLs in the database too.
 - **One piece lives outside this repo.** A Cloudflare rule on `blog.inovuslabs.org` serves `/.well-known/site.standard.publication` and adds the matching `<link>` tag to every page. Ghost can't serve `/.well-known/` files.

@@ -8,7 +8,7 @@ x-logging: &logging
 
 services:
   mysql:
-    image: mysql:${MYSQL_VERSION:-8.4.13}
+    image: mysql:8.4.13
     container_name: inovus-blogs-mysql
     restart: unless-stopped
     environment:
@@ -31,11 +31,9 @@ services:
     logging: *logging
 
   ghost:
-    build:
-      context: ./ghost
-      args:
-        GHOST_VERSION: ${GHOST_VERSION:-6.77.0}
-    image: inovus-blogs/ghost:${GHOST_VERSION:-6.77.0}
+    # The Ghost version is pinned in ghost/Dockerfile.
+    build: ./ghost
+    image: inovus-blogs/ghost:local
     container_name: inovus-blogs-ghost
     restart: unless-stopped
     depends_on:
@@ -90,7 +88,7 @@ services:
     logging: *logging
 
   cloudflared:
-    image: cloudflare/cloudflared:${CLOUDFLARED_VERSION:-2026.12.1}
+    image: cloudflare/cloudflared:2026.12.1
     container_name: inovus-blogs-cloudflared
     restart: unless-stopped
     command: tunnel --no-autoupdate run
@@ -101,7 +99,7 @@ services:
     logging: *logging
 
   rclone:
-    image: rclone/rclone:${RCLONE_VERSION:-1.76.1}
+    image: rclone/rclone:1.76.1
     profiles: ["tools"]
     environment:
       RCLONE_CONFIG_R2_TYPE: s3
