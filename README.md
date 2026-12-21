@@ -95,12 +95,28 @@ The host has no inbound ports except SSH from one fixed IPv6 address. Everything
 | Back up now | `sudo systemctl start inovus-blogs-backup` |
 | Backup history | `journalctl -u inovus-blogs-backup --since -3d` |
 | Restore from R2 | `docker compose run --rm rclone copy r2:inovus-blogs-backups/ghost/<file> /dumps/`, then `./scripts/restore.sh dumps/<file>` and `docker compose up -d` |
-| Deploy | Runs by itself on every merge to `master`. To deploy again, run the Deploy workflow in GitHub's Actions tab. From your laptop, with `master` pulled: `SSH_KEY=~/.ssh/<key> ./scripts/deploy.sh admin@<IPv6 address>` |
+| Deploy | Merge to `master`; see [Deploys](#deploys) |
+
+## Deploys
+
+Every merge to `master` goes live by itself, usually within a minute:
+
+1. A change reaches `master` only through a pull request, and only one account can merge it.
+2. The merge starts the Deploy workflow (`.github/workflows/deploy.yml`). Merges that change only `README.md` or `renovate.json` don't deploy. Deploys run one at a time, in order.
+3. The workflow reaches the host's SSH through the Cloudflare Tunnel, at `blog-ssh.inovuslabs.org`. GitHub's runners have no IPv6, and the host's firewall lets in only one address, so this is the only way in. Cloudflare Access in front of that address lets in only the workflow's service token, and the host accepts the deploy key only through the tunnel.
+4. `scripts/deploy.sh` backs up the database and content, then ships the committed files, pulls and builds images, restarts only what changed, and waits until every container is healthy. On the host, this runs as its own systemd unit, `inovus-blogs-deploy`, so a dropped connection can't stop it halfway. That happens when cloudflared updates and restarts the tunnel the deploy came in through.
+5. Last, it checks that the site answers and prints the live Ghost version.
+
+If a deploy fails, GitHub emails you, and the run's log in the Actions tab shows the failed step and the host's output. A run that fails before or during the backup has changed nothing on the host. To undo a change, merge a pull request that reverts it; for Ghost updates, see Good to know.
+
+- **Deploy again** without a change: Actions → Deploy → Run workflow.
+- **Deploy from your laptop**, if GitHub or the tunnel is down. With `master` pulled: `SSH_KEY=~/.ssh/<key> ./scripts/deploy.sh admin@<IPv6 address>`.
+- **Secrets** are in the repo's `production` environment, which only `master` can use: `DEPLOY_SSH_KEY`, and the Access service token as `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`. If the token expires or is rotated in Cloudflare, update those two.
 
 ## Updates
 
 - [Renovate](https://github.com/apps/renovate) opens a pull request on the 1st of each month for each pinned version with a newer release: Ghost and the adapter in `ghost/Dockerfile`, and MySQL (8.4 releases only), cloudflared and rclone in `docker-compose.yml`. It runs as Mend's free Renovate app. Its Dependency Dashboard (issue #1) opens while updates are pending and closes itself once none are left; ticking an update there opens its pull request without waiting for the 1st.
-- Nothing merges by itself, but merging deploys. GitHub Actions runs the deploy script, which backs up first, then updates files and images, restarts only what changed, and checks the site. If it fails, GitHub emails you, and the run's log shows why. Changes to only `README.md` or `renovate.json` don't deploy.
+- Nothing merges by itself. Merging a pull request deploys it; see [Deploys](#deploys).
 - The server's Debian packages update themselves: `bootstrap-host.sh` turns on daily security updates. Kernel updates need a reboot, which never happens on its own. Now and then, check for `/var/run/reboot-required`, and if it exists, run `sudo reboot`. The site is down for about a minute, and every container starts again by itself.
 - Docker itself comes from Docker's own package source, which the automatic updates skip. Every month or two, run `sudo apt update && sudo apt upgrade`. Docker's `live-restore` setting keeps the containers running through patch updates; a bigger version jump restarts them briefly.
 - The Ruby theme isn't part of the image or tracked by Renovate. It lives in Ghost's content, like any uploaded theme, and is in every nightly backup. To update it, upload a newer release of [Ruby](https://github.com/TryGhost/Ruby) in Ghost Admin's design settings.
