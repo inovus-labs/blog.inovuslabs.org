@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fresh Lightsail Debian 13 (or 12 / Ubuntu 24.04). Idempotent.  Usage: sudo ./scripts/bootstrap-host.sh
+# Fresh Lightsail Debian or Ubuntu host. Idempotent.  Usage: sudo ./scripts/bootstrap-host.sh
 set -euo pipefail
 [ "$(id -u)" -eq 0 ] || { echo "run with sudo" >&2; exit 1; }
 

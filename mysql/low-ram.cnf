@@ -1,4 +1,4 @@
-# MySQL 8.4 on a 1 GB host shared with Ghost. The Ghost DB is ~50 MB, so a 128M pool holds all of it.
+# MySQL on a 1 GB host shared with Ghost. The Ghost DB is ~50 MB, so a 128M pool holds all of it.
 [mysqld]
 performance_schema             = OFF
 innodb_buffer_pool_size        = 128M

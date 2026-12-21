@@ -1,6 +1,6 @@
 # Inovus Blogs
 
-Infrastructure for [blog.inovuslabs.org](https://blog.inovuslabs.org): Ghost 6.77 and MySQL 8.4 on one AWS Lightsail instance (Mumbai, 1 GB), reached only through a Cloudflare Tunnel. Uploads live in Cloudflare R2, and the database is backed up nightly to a private R2 bucket.
+Infrastructure for [blog.inovuslabs.org](https://blog.inovuslabs.org): Ghost and MySQL on one AWS Lightsail instance (Mumbai, 1 GB), reached only through a Cloudflare Tunnel. Uploads live in Cloudflare R2, and the database is backed up nightly to a private R2 bucket.
 
 ```mermaid
 flowchart TD
@@ -12,8 +12,8 @@ flowchart TD
 
     %% ── Lightsail · Mumbai · 1 GB ───────────────
     T[cloudflared]:::cf
-    G[Ghost 6.77]:::host
-    M[(MySQL 8.4)]:::data
+    G[Ghost]:::host
+    M[(MySQL)]:::data
     B[backup.sh<br/>nightly · 02:00 IST]:::host
 
     %% ── Cloudflare R2 ───────────────────────────
@@ -59,7 +59,7 @@ The host has no inbound ports except SSH from a fixed IP. Everything runs from `
 
 ## Set up a host
 
-1. Create a Lightsail instance with Debian 13 and the 1 GB plan, in `ap-south-1`. In its firewall, allow only SSH, and only from your IP.
+1. Create a Lightsail instance with Debian and the 1 GB plan, in `ap-south-1`. In its firewall, allow only SSH, and only from your IP.
 2. Copy the repo to `/opt/inovus-blogs`, then run `sudo ./scripts/bootstrap-host.sh` and log in again.
 3. `cp .env.example .env && chmod 600 .env`, then fill it in. Generate the two MySQL passwords with `openssl rand -hex 24`.
 4. In Cloudflare, create a tunnel and put its token in `.env`. Add the public hostname `blog.inovuslabs.org` → `http://ghost:2368`. The `blog` DNS record must be a proxied CNAME to `<tunnel-id>.cfargotunnel.com`.
