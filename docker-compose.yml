@@ -36,6 +36,8 @@ services:
       context: ./ghost
       # Otherwise every build gets a new image ID, and deploy.sh would replace the :previous rollback image with an identical one.
       provenance: false
+      # Build steps otherwise run on Docker's default bridge, which has no IPv6, so npm is unreachable.
+      network: host
     image: inovus-blogs/ghost:local
     container_name: inovus-blogs-ghost
     restart: unless-stopped
@@ -80,7 +82,8 @@ services:
     volumes:
       - ghost-content:/var/lib/ghost/content
     ports:
-      - "127.0.0.1:2368:2368"
+      # The container has no IPv4 address, so a 127.0.0.1 port can't reach it.
+      - "[::1]:2368:2368"
     healthcheck:
       # Without X-Forwarded-Proto Ghost answers with a redirect to its https url.
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:2368/ghost/api/admin/site/',{headers:{'X-Forwarded-Proto':'https'},redirect:'manual'}).then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]
@@ -94,7 +97,7 @@ services:
     image: cloudflare/cloudflared:2026.12.1
     container_name: inovus-blogs-cloudflared
     restart: unless-stopped
-    command: tunnel --no-autoupdate run
+    command: tunnel --no-autoupdate --edge-ip-version 6 run
     environment:
       TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?}
     depends_on:
@@ -118,6 +121,9 @@ services:
 networks:
   default:
     name: inovus-blogs
+    # The host has no public IPv4. Containers without IPv4 use IPv6 instead of trying IPv4 and failing, as nodemailer does.
+    enable_ipv4: false
+    enable_ipv6: true
 
 volumes:
   mysql-data:

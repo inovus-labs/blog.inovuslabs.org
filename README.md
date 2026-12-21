@@ -1,6 +1,6 @@
 # Inovus Blogs
 
-Infrastructure for [blog.inovuslabs.org](https://blog.inovuslabs.org): Ghost and MySQL on one AWS Lightsail instance (Mumbai, 1 GB), reached only through a Cloudflare Tunnel. Uploads live in Cloudflare R2, and the database is backed up nightly to a private R2 bucket.
+Infrastructure for [blog.inovuslabs.org](https://blog.inovuslabs.org): Ghost and MySQL on one IPv6-only AWS Lightsail instance (Mumbai, 1 GB), reached only through a Cloudflare Tunnel. Uploads live in Cloudflare R2, and the database is backed up nightly to a private R2 bucket.
 
 ```mermaid
 flowchart TD
@@ -41,7 +41,7 @@ flowchart TD
     classDef alert fill:#6C63FF,stroke:#4F46E5,color:#FFFFFF;
 ```
 
-The host has no inbound ports except SSH from a fixed IP. Everything runs from `docker-compose.yml` and one `.env`, so moving to another host is a copy and a restore.
+The host has no inbound ports except SSH from one fixed IPv6 address. Everything runs from `docker-compose.yml` and one `.env`, so moving to another host is a copy and a restore.
 
 ## Layout
 
@@ -61,7 +61,7 @@ The host has no inbound ports except SSH from a fixed IP. Everything runs from `
 
 ## Set up a host
 
-1. Create a Lightsail instance with Debian and the 1 GB plan, in `ap-south-1`. In its firewall, allow only SSH, and only from your IP.
+1. Create a Lightsail instance with Debian and the 1 GB IPv6-only plan, in `ap-south-1`. In its firewall, allow only SSH, and only from your IPv6 address.
 2. Copy the repo to `/opt/inovus-blogs`, then run `sudo ./scripts/bootstrap-host.sh` and log in again.
 3. `cp .env.example .env && chmod 600 .env`, then fill it in. Generate the two MySQL passwords with `openssl rand -hex 24`.
 4. In Cloudflare, create a tunnel and put its token in `.env`. Add the public hostname `blog.inovuslabs.org` → `http://ghost:2368`. The `blog` DNS record must be a proxied CNAME to `<tunnel-id>.cfargotunnel.com`.
@@ -95,7 +95,7 @@ The host has no inbound ports except SSH from a fixed IP. Everything runs from `
 | Back up now | `sudo systemctl start inovus-blogs-backup` |
 | Backup history | `journalctl -u inovus-blogs-backup --since -3d` |
 | Restore from R2 | `docker compose run --rm rclone copy r2:inovus-blogs-backups/ghost/<file> /dumps/`, then `./scripts/restore.sh dumps/<file>` and `docker compose up -d` |
-| Deploy | From your laptop, with `master` pulled: `SSH_KEY=~/.ssh/<key> ./scripts/deploy.sh admin@<host>` |
+| Deploy | From your laptop, with `master` pulled: `SSH_KEY=~/.ssh/<key> ./scripts/deploy.sh admin@<IPv6 address>` |
 
 ## Updates
 
@@ -114,6 +114,7 @@ The host has no inbound ports except SSH from a fixed IP. Everything runs from `
 
 ## Good to know
 
+- **IPv6 only.** Neither the host nor its containers have IPv4, so Ghost can't reach anything that is IPv4-only: bookmark cards for github.com links fail, as would Mailgun (newsletters) and Stripe. Docker Hub, npm, Debian, R2, Gmail and Better Stack all work over IPv6. If IPv4 is ever needed, change the instance's networking type back to dual-stack in Lightsail; it moves to the dual-stack plan.
 - **Ghost updates are one-way.** On first boot, a newer Ghost migrates the database, and there is no downgrade. To roll back, first run `restore.sh` with the backup `deploy.sh` took (it leaves Ghost stopped), then revert the version bump, push and deploy. The replaced image stays as `inovus-blogs/ghost:previous`.
 - **The `inovus-blogs` bucket is public**, at `blog-assets.inovuslabs.org` and at its r2.dev URL. r2.dev stays on because already-sent newsletters link to it. Backups must never go there; `backup.sh` refuses to.
 - **Ghost stores full image URLs** in posts, revisions and user profiles. If `R2_PUBLIC_URL` ever changes, rewrite the old URLs in the database too.
