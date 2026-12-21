@@ -20,7 +20,7 @@ flowchart TD
     UP[(R2 · inovus-blogs<br/>public)]:::data
 
     RV -->|Monthly PRs| GH
-    GH -->|deploy.sh, run by hand| H
+    GH -->|Deploys on merge| H
     R -->|HTTPS| CF
     CF -->|Tunnel| H
     H -.->|Nightly backup| BK
@@ -49,7 +49,8 @@ The host has no inbound ports except SSH from one fixed IPv6 address. Everything
 | `scripts/bootstrap-host.sh` | One-time host prep: swap, Docker, log rotation, unattended upgrades |
 | `scripts/restore.sh` | Replace the database from a `.sql` or `.sql.gz` dump |
 | `scripts/backup.sh` | Dump the DB and content, upload to R2, prune old copies |
-| `scripts/deploy.sh` | Deploy `master` from your laptop: back up, update files and images, restart what changed |
+| `scripts/deploy.sh` | Deploy `master`: back up, update files and images, restart what changed |
+| `.github/workflows/deploy.yml` | Runs `deploy.sh` on every merge to `master`, over SSH through the tunnel |
 | `systemd/` | Timer that runs `backup.sh` nightly |
 | `loadtest/ghost.js` | k6 stress test |
 | `renovate.json` | Monthly update pull requests for every pinned version |
@@ -81,6 +82,10 @@ The host has no inbound ports except SSH from one fixed IPv6 address. Everything
    sudo systemctl daemon-reload && sudo systemctl enable --now inovus-blogs-backup.timer
    ```
 
+7. Turn on deploys from GitHub Actions:
+   - Make an SSH key pair. Put the private key in the `DEPLOY_SSH_KEY` secret of the repo's `production` environment. Add the public key to `~/.ssh/authorized_keys` as `restrict,from="fc00::/7" ssh-ed25519 …`, so it works only through the tunnel.
+   - Put the host's new SSH host key in `.github/workflows/deploy.yml`, and its IPv6 address in the `blog-ssh` tunnel route (see Good to know).
+
 ## Operations
 
 | Task | Command |
@@ -90,12 +95,12 @@ The host has no inbound ports except SSH from one fixed IPv6 address. Everything
 | Back up now | `sudo systemctl start inovus-blogs-backup` |
 | Backup history | `journalctl -u inovus-blogs-backup --since -3d` |
 | Restore from R2 | `docker compose run --rm rclone copy r2:inovus-blogs-backups/ghost/<file> /dumps/`, then `./scripts/restore.sh dumps/<file>` and `docker compose up -d` |
-| Deploy | From your laptop, with `master` pulled: `SSH_KEY=~/.ssh/<key> ./scripts/deploy.sh admin@<IPv6 address>` |
+| Deploy | Runs by itself on every merge to `master`. To deploy again, run the Deploy workflow in GitHub's Actions tab. From your laptop, with `master` pulled: `SSH_KEY=~/.ssh/<key> ./scripts/deploy.sh admin@<IPv6 address>` |
 
 ## Updates
 
 - [Renovate](https://github.com/apps/renovate) opens a pull request on the 1st of each month for each pinned version with a newer release: Ghost and the adapter in `ghost/Dockerfile`, and MySQL (8.4 releases only), cloudflared and rclone in `docker-compose.yml`. It runs as Mend's free Renovate app. Its Dependency Dashboard (issue #1) opens while updates are pending and closes itself once none are left; ticking an update there opens its pull request without waiting for the 1st.
-- Nothing merges or deploys by itself. Merge the pull request, pull `master`, and run the deploy script (see Operations). It backs up first, then updates files and images, restarts only what changed, and checks the site.
+- Nothing merges by itself, but merging deploys. GitHub Actions runs the deploy script, which backs up first, then updates files and images, restarts only what changed, and checks the site. If it fails, GitHub emails you, and the run's log shows why. Changes to only `README.md` or `renovate.json` don't deploy.
 - The server's Debian packages update themselves: `bootstrap-host.sh` turns on daily security updates. Kernel updates need a reboot, which never happens on its own. Now and then, check for `/var/run/reboot-required`, and if it exists, run `sudo reboot`. The site is down for about a minute, and every container starts again by itself.
 - Docker itself comes from Docker's own package source, which the automatic updates skip. Every month or two, run `sudo apt update && sudo apt upgrade`. Docker's `live-restore` setting keeps the containers running through patch updates; a bigger version jump restarts them briefly.
 - The Ruby theme isn't part of the image or tracked by Renovate. It lives in Ghost's content, like any uploaded theme, and is in every nightly backup. To update it, upload a newer release of [Ruby](https://github.com/TryGhost/Ruby) in Ghost Admin's design settings.
@@ -112,7 +117,7 @@ The host has no inbound ports except SSH from one fixed IPv6 address. Everything
 ## Good to know
 
 - **IPv6 only.** Neither the host nor its containers have IPv4, so Ghost can't reach anything that is IPv4-only: bookmark cards for github.com links fail, as would Mailgun (newsletters) and Stripe. Docker Hub, npm, Debian, R2, Gmail and Better Stack all work over IPv6. If IPv4 is ever needed, change the instance's networking type back to dual-stack in Lightsail; it moves to the dual-stack plan.
-- **Ghost updates are one-way.** On first boot, a newer Ghost migrates the database, and there is no downgrade. To roll back, first run `restore.sh` with the backup `deploy.sh` took (it leaves Ghost stopped), then revert the version bump, push and deploy. The replaced image stays as `inovus-blogs/ghost:previous`.
+- **Ghost updates are one-way.** On first boot, a newer Ghost migrates the database, and there is no downgrade. To roll back, first run `restore.sh` with the backup `deploy.sh` took (it leaves Ghost stopped), then merge a pull request that reverts the version bump. The replaced image stays as `inovus-blogs/ghost:previous`.
 - **The `inovus-blogs` bucket is public**, at `blog-assets.inovuslabs.org` and at its r2.dev URL. r2.dev stays on because already-sent newsletters link to it. Backups must never go there; `backup.sh` refuses to.
 - **Ghost stores full image URLs** in posts, revisions and user profiles. If `R2_PUBLIC_URL` ever changes, rewrite the old URLs in the database too.
 - **Some settings live in Cloudflare, outside this repo.** All are on `blog.inovuslabs.org` unless noted:
@@ -120,6 +125,7 @@ The host has no inbound ports except SSH from one fixed IPv6 address. Everything
   - A cache rule caches pages for as long as Ghost's `Cache-Control` allows: 5 minutes, set by `caching__frontend__maxAge`. It skips Ghost's admin, members, preview and email paths, and any visitor with a member or staff cookie. Ghost doesn't clear Cloudflare's cache on publish, so a new or edited post can take 5 minutes to show. To show it at once, purge its URL in Cloudflare.
   - A response header rule adds `Strict-Transport-Security: max-age=31536000`.
   - The minimum TLS version is 1.2, for the whole `inovuslabs.org` zone.
+  - `blog-ssh.inovuslabs.org` is a tunnel route to the host's SSH, for the deploy workflow. An Access application in front of it lets in only the workflow's service token.
 - **DNS:** a wildcard `*.inovuslabs.org` record exists. If the `blog` record is ever missing, visitors get Netlify 404s. If it points anywhere but the tunnel, they get Cloudflare error 1000.
 - **Capacity:** the plan's CPU is burstable, with a 10% sustained baseline. While burst credit lasts, Ghost serves about 10 uncached pages a second comfortably. Sustained, expect about 1–2. Re-measure with `loadtest/ghost.js` (k6) against a test install with `R2_PATH_PREFIX=loadtest`.
 - **Lost videos:** 10 videos uploaded during the Koyeb era were already gone before the migration, because Koyeb's disk was ephemeral.
