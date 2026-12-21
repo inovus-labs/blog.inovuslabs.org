@@ -22,7 +22,7 @@ flowchart TD
     UP[(R2 · inovus-blogs · public)]:::data
 
     RV -->|Monthly PRs| GH
-    GH -->|deploy.sh| H
+    GH -->|deploy.sh, run by hand| H
     R -->|HTTPS| CF
     CF -->|Tunnel| H
     H -.->|Nightly backup| BK
