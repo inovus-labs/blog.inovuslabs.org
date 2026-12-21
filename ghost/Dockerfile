@@ -3,7 +3,6 @@
 FROM ghost:6.77.0-alpine
 
 ARG GHOS3_VERSION=3.1.0
-ARG RUBY_THEME_COMMIT=f2d799a83065c1aa28a69c7fe87ffe286644844f
 
 # Installed outside the content volume and copied in on every start;
 # a copy baked into content/ would be shadowed by the volume and never update.
@@ -16,14 +15,6 @@ RUN set -eux; \
     npm install --omit=dev --ignore-scripts --no-audit --no-fund --no-package-lock; \
     npm cache clean --force; \
     node -e "require('$dir')"
-
-ADD https://github.com/TryGhost/Ruby/archive/${RUBY_THEME_COMMIT}.tar.gz /tmp/ruby.tar.gz
-RUN set -eux; \
-    mkdir -p "$GHOST_INSTALL/content.orig/themes/ruby"; \
-    tar -xzf /tmp/ruby.tar.gz -C "$GHOST_INSTALL/content.orig/themes/ruby" --strip-components=1; \
-    rm /tmp/ruby.tar.gz; \
-    test -f "$GHOST_INSTALL/content.orig/themes/ruby/package.json"; \
-    chown -R node:node "$GHOST_INSTALL/content.orig/themes/ruby"
 
 RUN cat > /usr/local/bin/inovus-entrypoint.sh <<'EOF'
 #!/bin/sh

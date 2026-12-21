@@ -12,16 +12,6 @@
       "matchStrings": ["ARG GHOS3_VERSION=(?<currentValue>\\S+)"],
       "datasourceTemplate": "npm",
       "depNameTemplate": "ghos3"
-    },
-    {
-      "customType": "regex",
-      "description": "Ruby theme commit in ghost/Dockerfile, following the theme's main branch",
-      "managerFilePatterns": ["/(^|/)Dockerfile$/"],
-      "matchStrings": ["ARG RUBY_THEME_COMMIT=(?<currentDigest>[0-9a-f]{40})"],
-      "datasourceTemplate": "git-refs",
-      "depNameTemplate": "ruby-theme",
-      "packageNameTemplate": "https://github.com/TryGhost/Ruby",
-      "currentValueTemplate": "main"
     }
   ],
   "packageRules": [
@@ -33,10 +23,6 @@
     {
       "matchPackageNames": ["ghost"],
       "prBodyNotes": ["A newer Ghost migrates the database on first boot, and there is no downgrade short of restoring a backup. `scripts/deploy.sh` takes one before it changes anything."]
-    },
-    {
-      "matchDepNames": ["ruby-theme"],
-      "prBodyNotes": ["Ghost copies a theme into its content volume only when it is missing there, so deploying this does not change the live theme yet."]
     }
   ]
 }

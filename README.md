@@ -49,7 +49,7 @@ The host has no inbound ports except SSH from a fixed IP. Everything runs from `
 |---|---|
 | `docker-compose.yml` | MySQL, Ghost, cloudflared, and an `rclone` tools service used by backups. Image versions are pinned here |
 | `.env.example` | Every setting, with where each secret comes from. Copy to `.env` (never committed) |
-| `ghost/Dockerfile` | Ghost image with the [ghos3](https://www.npmjs.com/package/ghos3) R2 storage adapter and the Ruby theme. Ghost, the adapter and the theme commit are pinned here |
+| `ghost/Dockerfile` | Ghost image with the [ghos3](https://www.npmjs.com/package/ghos3) R2 storage adapter. Ghost and the adapter are pinned here |
 | `mysql/low-ram.cnf` | MySQL tuning for a 1 GB host |
 | `scripts/bootstrap-host.sh` | One-time host prep: swap, Docker, log rotation, unattended upgrades |
 | `scripts/restore.sh` | Replace the database from a `.sql` or `.sql.gz` dump |
@@ -65,14 +65,16 @@ The host has no inbound ports except SSH from a fixed IP. Everything runs from `
 2. Copy the repo to `/opt/inovus-blogs`, then run `sudo ./scripts/bootstrap-host.sh` and log in again.
 3. `cp .env.example .env && chmod 600 .env`, then fill it in. Generate the two MySQL passwords with `openssl rand -hex 24`.
 4. In Cloudflare, create a tunnel and put its token in `.env`. Add the public hostname `blog.inovuslabs.org` → `http://ghost:2368`. The `blog` DNS record must be a proxied CNAME to `<tunnel-id>.cfargotunnel.com`.
-5. Start MySQL and load the latest backup from R2:
+5. Start MySQL and load the latest backup from R2: the database, then the content archive, which holds the Ruby theme, routes and redirects.
 
    ```sh
    mkdir -p dumps               # as your user; Docker would create it as root
    docker compose run --rm rclone lsf r2:inovus-blogs-backups/ghost/
    docker compose run --rm rclone copy r2:inovus-blogs-backups/ghost/<ghost-db-….sql.gz> /dumps/
+   docker compose run --rm rclone copy r2:inovus-blogs-backups/ghost/<ghost-content-….tar.gz> /dumps/
    docker compose up -d --wait mysql
    ./scripts/restore.sh dumps/<ghost-db-….sql.gz>
+   docker compose run --rm --no-deps -T --entrypoint tar ghost -C /var/lib/ghost/content -xzf - < dumps/<ghost-content-….tar.gz>
    docker compose up -d --wait
    ```
 
@@ -97,9 +99,9 @@ The host has no inbound ports except SSH from a fixed IP. Everything runs from `
 
 ## Updates
 
-- [Renovate](https://github.com/apps/renovate) opens a pull request on the 1st of each month for each pinned version with a newer release: Ghost, the adapter and the theme in `ghost/Dockerfile`, and MySQL (8.4 releases only), cloudflared and rclone in `docker-compose.yml`.
+- [Renovate](https://github.com/apps/renovate) opens a pull request on the 1st of each month for each pinned version with a newer release: Ghost and the adapter in `ghost/Dockerfile`, and MySQL (8.4 releases only), cloudflared and rclone in `docker-compose.yml`.
 - Nothing merges or deploys by itself. Merge the pull request, pull `master`, and run the deploy script (see Operations). It backs up first, then updates files and images, restarts only what changed, and checks the site.
-- A theme update doesn't reach the live site yet: Ghost copies a theme into its content volume only when it is missing there.
+- The Ruby theme isn't part of the image or tracked by Renovate. It lives in Ghost's content, like any uploaded theme, and is in every nightly backup. To update it, upload a newer release of [Ruby](https://github.com/TryGhost/Ruby) in Ghost Admin's design settings.
 
 ## Backups
 
