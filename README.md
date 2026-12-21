@@ -4,41 +4,36 @@ Infrastructure for [blog.inovuslabs.org](https://blog.inovuslabs.org): Ghost and
 
 ```mermaid
 flowchart TD
-    %% ── Visitors ────────────────────────────────
     R[Readers]:::user
-
-    %% ── Cloudflare edge ─────────────────────────
     CF[Cloudflare<br/>blog.inovuslabs.org]:::cf
 
-    %% ── Lightsail · Mumbai · 1 GB ───────────────
-    T[cloudflared]:::cf
-    G[Ghost]:::host
-    M[(MySQL)]:::data
-    B[backup.sh<br/>nightly · 02:00 IST]:::host
+    subgraph LS[Lightsail · Mumbai · 1 GB]
+        B[backup.sh<br/>nightly · 02:00 IST]:::host
+        T[cloudflared]:::cf
+        G[Ghost]:::host
+        M[(MySQL)]:::data
+    end
 
-    %% ── Cloudflare R2 ───────────────────────────
-    UP[(R2 · inovus-blogs<br/>public)]:::data
     BK[(R2 · backups<br/>private · 30 days)]:::data
-
-    %% ── Alerting ────────────────────────────────
     BS[Better Stack<br/>heartbeat]:::alert
+    UP[(R2 · inovus-blogs<br/>public)]:::data
 
-    R -->|HTTPS| CF
-    CF -->|Tunnel| T
-    T -->|ghost:2368| G
-    G -->|Posts, members| M
-    G -->|Uploads| UP
-    R -->|Images ·<br/>blog-assets.inovuslabs.org| UP
-
-    M -.->|mysqldump| B
     B -.->|DB + content| BK
     B -.->|OK or /fail| BS
+    B -.->|mysqldump| M
+    R -->|HTTPS| CF
+    CF -->|Tunnel| T
+    T --> G
+    G -->|Posts, members| M
+    G -->|Uploads| UP
+    CF -->|Images · blog-assets| UP
 
     classDef user  fill:#DBEAFE,stroke:#3B82F6,color:#1E3A8A;
     classDef cf    fill:#FFE4CC,stroke:#F38020,color:#7C2D12;
     classDef host  fill:#E5E7EB,stroke:#374151,color:#111827;
     classDef data  fill:#FEF3C7,stroke:#F59E0B,color:#78350F;
     classDef alert fill:#6C63FF,stroke:#4F46E5,color:#FFFFFF;
+    style LS fill:#F9FAFB,stroke:#9CA3AF,stroke-dasharray:4 3,color:#374151;
 ```
 
 The host has no inbound ports except SSH from one fixed IPv6 address. Everything runs from `docker-compose.yml` and one `.env`, so moving to another host is a copy and a restore.
