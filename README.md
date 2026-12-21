@@ -111,3 +111,4 @@ The host has no inbound ports except SSH from a fixed IP. Everything runs from `
 - **DNS:** a wildcard `*.inovuslabs.org` record exists. If the `blog` record is ever missing, visitors get Netlify 404s. If it points anywhere but the tunnel, they get Cloudflare error 1000.
 - **Capacity:** the plan's CPU is burstable, with a 10% sustained baseline. While burst credit lasts, Ghost serves about 10 uncached pages a second comfortably. Sustained, expect about 1–2. Re-measure with `loadtest/ghost.js` (k6) against a test install with `R2_PATH_PREFIX=loadtest`.
 - **Lost videos:** 10 videos uploaded during the Koyeb era were already gone before the migration, because Koyeb's disk was ephemeral.
+- **Lost images:** 30 images from the old Cloudinary setup were never copied to R2, and Cloudinary no longer serves them. Only old post revisions still refer to them.
