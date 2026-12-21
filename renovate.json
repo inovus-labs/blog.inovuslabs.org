@@ -3,6 +3,7 @@
   "extends": ["config:recommended", "schedule:monthly"],
   "timezone": "Asia/Kolkata",
   "labels": ["dependencies"],
+  "dependencyDashboard": { "enabled": true, "autoclose": true },
   "ignoreDeps": ["inovus-blogs/ghost"],
   "customManagers": [
     {
