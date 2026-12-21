@@ -3,37 +3,32 @@
 Infrastructure for [blog.inovuslabs.org](https://blog.inovuslabs.org): Ghost and MySQL on one IPv6-only AWS Lightsail instance (Mumbai, 1 GB), reached only through a Cloudflare Tunnel. Uploads live in Cloudflare R2, and the database is backed up nightly to a private R2 bucket.
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis", "rankSpacing": 50, "nodeSpacing": 45}}}%%
 flowchart TD
+    RV[Mend Renovate]:::ops
+    GH[GitHub · master]:::ops
     R[Readers]:::user
-    CF[Cloudflare<br/>blog.inovuslabs.org]:::cf
-
-    subgraph LS[Lightsail · Mumbai · 1 GB]
-        B[backup.sh<br/>nightly · 02:00 IST]:::host
-        T[cloudflared]:::cf
-        G[Ghost]:::host
-        M[(MySQL)]:::data
-    end
-
+    CF[Cloudflare<br/>5-min page cache · HSTS<br/>site.standard rule]:::cf
+    H[Lightsail · Mumbai · 1 GB<br/>cloudflared · Ghost · MySQL]:::host
     BK[(R2 · backups<br/>private · 30 days)]:::data
-    BS[Better Stack<br/>heartbeat]:::alert
+    BS[Better Stack<br/>uptime · heartbeat<br/>status.inovuslabs.org]:::alert
     UP[(R2 · inovus-blogs<br/>public)]:::data
 
-    B -.->|DB + content| BK
-    B -.->|OK or /fail| BS
-    B -.->|mysqldump| M
+    RV -->|Monthly PRs| GH
+    GH -->|deploy.sh| H
     R -->|HTTPS| CF
-    CF -->|Tunnel| T
-    T --> G
-    G -->|Posts, members| M
-    G -->|Uploads| UP
-    CF -->|Images · blog-assets| UP
+    CF -->|Tunnel| H
+    H -.->|Nightly backup| BK
+    H -.->|Heartbeat| BS
+    H -->|Uploads| UP
+    CF -->|Images| UP
 
     classDef user  fill:#DBEAFE,stroke:#3B82F6,color:#1E3A8A;
+    classDef ops   fill:#DCFCE7,stroke:#22C55E,color:#14532D;
     classDef cf    fill:#FFE4CC,stroke:#F38020,color:#7C2D12;
     classDef host  fill:#E5E7EB,stroke:#374151,color:#111827;
     classDef data  fill:#FEF3C7,stroke:#F59E0B,color:#78350F;
     classDef alert fill:#6C63FF,stroke:#4F46E5,color:#FFFFFF;
-    style LS fill:#F9FAFB,stroke:#9CA3AF,stroke-dasharray:4 3,color:#374151;
 ```
 
 The host has no inbound ports except SSH from one fixed IPv6 address. Everything runs from `docker-compose.yml` and one `.env`, so moving to another host is a copy and a restore.
