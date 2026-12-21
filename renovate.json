@@ -23,7 +23,7 @@
     },
     {
       "matchPackageNames": ["ghost"],
-      "prBodyNotes": ["A newer Ghost migrates the database on first boot, and there is no downgrade short of restoring a backup. `scripts/deploy.sh` takes one before it changes anything."]
+      "prBodyNotes": ["Merging deploys it. A newer Ghost migrates the database on first boot, and there is no downgrade short of restoring a backup; the deploy takes one before it changes anything."]
     }
   ]
 }
