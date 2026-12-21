@@ -121,6 +121,8 @@ The host has no inbound ports except SSH from one fixed IPv6 address. Everything
 - **Some settings live in Cloudflare, outside this repo.** All are on `blog.inovuslabs.org` unless noted:
   - A rule serves `/.well-known/site.standard.publication` and adds the matching `<link>` tag to every page. Ghost can't serve `/.well-known/` files.
   - A cache rule caches pages for as long as Ghost's `Cache-Control` allows: 5 minutes, set by `caching__frontend__maxAge`. It skips Ghost's admin, members, preview and email paths, and any visitor with a member or staff cookie. Ghost doesn't clear Cloudflare's cache on publish, so a new or edited post can take 5 minutes to show. To show it at once, purge its URL in Cloudflare.
+  - A response header rule adds `Strict-Transport-Security: max-age=31536000`.
+  - The minimum TLS version is 1.2, for the whole `inovuslabs.org` zone.
 - **DNS:** a wildcard `*.inovuslabs.org` record exists. If the `blog` record is ever missing, visitors get Netlify 404s. If it points anywhere but the tunnel, they get Cloudflare error 1000.
 - **Capacity:** the plan's CPU is burstable, with a 10% sustained baseline. While burst credit lasts, Ghost serves about 10 uncached pages a second comfortably. Sustained, expect about 1–2. Re-measure with `loadtest/ghost.js` (k6) against a test install with `R2_PATH_PREFIX=loadtest`.
 - **Lost videos:** 10 videos uploaded during the Koyeb era were already gone before the migration, because Koyeb's disk was ephemeral.
