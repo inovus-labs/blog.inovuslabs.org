@@ -2,6 +2,7 @@
 # DB dump + content (themes, routes, redirects) -> private R2 bucket. Local copies in ./dumps.
 # Copies older than BACKUP_KEEP_DAYS are pruned only after a successful upload, so if backups stop
 # the last good ones are kept.
+# Runs nightly at 20:30 UTC (02:00 IST) from systemd/inovus-blogs-backup.timer.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
