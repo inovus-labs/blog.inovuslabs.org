@@ -5,21 +5,19 @@ Infrastructure for [blog.inovuslabs.org](https://blog.inovuslabs.org): Ghost and
 ```mermaid
 ---
 config:
-  layout: dagre
+  layout: elk
   flowchart:
-    curve: basis
     wrappingWidth: 400
-    rankSpacing: 35
 ---
 flowchart TD
     RV[Mend Renovate]:::ops
     GH[GitHub · master]:::ops
     R[Readers]:::user
-    CF[Cloudflare<br/>5-min page cache · HSTS · site.standard rule]:::cf
+    CF[Cloudflare · 5-min page cache<br/>HSTS · site.standard rule]:::cf
     H[Lightsail · Mumbai · 1 GB<br/>cloudflared · Ghost · MySQL]:::host
-    BK[(R2 · backups · private · 30 days)]:::data
-    BS[Better Stack<br/>uptime · heartbeat · status.inovuslabs.org]:::alert
-    UP[(R2 · inovus-blogs · public)]:::data
+    BK[(R2 · backups<br/>private · 30 days)]:::data
+    BS[Better Stack · uptime<br/>status.inovuslabs.org]:::alert
+    UP[(R2 · inovus-blogs<br/>public)]:::data
 
     RV -->|Monthly PRs| GH
     GH -->|deploy.sh, run by hand| H
