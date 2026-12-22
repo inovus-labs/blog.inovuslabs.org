@@ -26,6 +26,12 @@ jobs:
         with:
           persist-credentials: false
 
+      # deploy.sh builds extras here, so the host never needs Go.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: extras/go.mod
+          cache-dependency-path: extras/go.sum
+
       - name: Install cloudflared
         # Same version as the tunnel on the host, so Renovate updates both together.
         run: |

@@ -4,7 +4,7 @@
   "timezone": "Asia/Kolkata",
   "labels": ["dependencies"],
   "dependencyDashboard": { "enabled": true, "autoclose": true },
-  "ignoreDeps": ["inovus-blogs/ghost"],
+  "ignoreDeps": ["inovus-blogs/ghost", "inovus-blogs/extras"],
   "customManagers": [
     {
       "customType": "regex",

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Deploys origin/master: backup first, then files, images and containers.
-# GitHub Actions runs it on every merge to master; you can also run it from your laptop.
+# GitHub Actions runs it on every merge to master; you can also run it from your laptop, with Go installed.
 #   scripts/deploy.sh admin@<host>        (SSH_KEY=~/.ssh/<key> to pick a key)
-# Only committed files are shipped, so .env, dumps/ and backup/ on the host are never touched.
+# Only committed files are shipped, plus the extras binary built from them here,
+# so .env, dumps/ and backup/ on the host are never touched.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -20,7 +21,21 @@ rev="$(git rev-parse --short HEAD)"
 
 echo "deploying $rev to $target"
 on_host 'systemctl is-active --quiet inovus-blogs-deploy' </dev/null && fail "a deploy is still running on the host"
-git archive --format=tar HEAD | on_host 'cat > /tmp/inovus-blogs-deploy.tar'
+
+# Built here, so the host gets only the binary, never a Go toolchain.
+command -v go >/dev/null || fail "Go is needed to build extras"
+arch="$(on_host uname -m </dev/null)"
+case "$arch" in
+  x86_64) goarch=amd64 ;;
+  aarch64) goarch=arm64 ;;
+  *) fail "unknown host architecture: $arch" ;;
+esac
+build="$(mktemp -d)"
+trap 'rm -rf "$build"' EXIT
+# Without VCS stamping, unchanged source gives an identical binary, so the container isn't restarted.
+(cd extras && CGO_ENABLED=0 GOOS=linux GOARCH="$goarch" go build -trimpath -buildvcs=false -ldflags='-s -w' -o "$build/extras" .)
+
+git archive --format=tar --prefix=extras/ --add-file="$build/extras" --prefix= HEAD | on_host 'cat > /tmp/inovus-blogs-deploy.tar'
 on_host 'cat > /tmp/inovus-blogs-deploy.sh' <<'REMOTE'
 set -euo pipefail
 exec > /tmp/inovus-blogs-deploy.log 2>&1
@@ -57,7 +72,7 @@ docker compose --progress quiet --profile tools pull rclone
 # because the image store drops an image as soon as it loses its last tag.
 image_id() { docker image inspect -f '{{.Id}}' "inovus-blogs/ghost:$1" 2>/dev/null; }
 [ -z "$(image_id local)" ] || docker image tag inovus-blogs/ghost:local inovus-blogs/ghost:before-deploy
-docker compose --progress quiet build ghost
+docker compose --progress quiet build ghost extras
 if [ -n "$(image_id before-deploy)" ]; then
   [ "$(image_id before-deploy)" = "$(image_id local)" ] || docker image tag inovus-blogs/ghost:before-deploy inovus-blogs/ghost:previous
   docker image rm inovus-blogs/ghost:before-deploy >/dev/null
