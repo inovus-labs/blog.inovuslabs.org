@@ -76,9 +76,12 @@ services:
       mail__options__auth__user: ${MAIL_USER:?}
       mail__options__auth__pass: ${MAIL_PASSWORD:?}
 
-      # Lets Cloudflare cache pages for anonymous visitors this long. Ghost doesn't purge Cloudflare
-      # on publish, so this is how stale a page can be. Member and staff pages stay private.
+      # Lets Cloudflare cache pages for anonymous visitors this long. extras clears them on every
+      # change, so a page can be this stale only if a purge fails. Member and staff pages stay private.
       caching__frontend__maxAge: "300"
+      # Otherwise Ghost refuses to send webhooks to private addresses, which includes extras.
+      # Only Administrators can add webhooks.
+      security__allowWebhookInternalIPs: "true"
 
       logging__transports: '["stdout"]'
       privacy__useUpdateCheck: "false"
