@@ -16,7 +16,7 @@ flowchart TD
     readers · writers · admins`"]):::user
     CF["`**Cloudflare**
     5-min page cache, purged on change
-    HSTS · Access`"]:::cf
+    image resizing · HSTS · Access`"]:::cf
     H["`**Lightsail**
     Mumbai · 1 GB · IPv6 only
     Ghost · MySQL · cloudflared · extras`"]:::host
