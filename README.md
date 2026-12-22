@@ -15,13 +15,11 @@ flowchart TD
     U(["`**Users**
     readers · writers · admins`"]):::user
     CF["`**Cloudflare**
-    DNS
+    DNS · Tunnel · Web Analytics
     Cache (5 min, purged via extras)
     Rules (headers, rewrites)
     Images (resizing)
-    Web Analytics
     Workers Routes (ActivityPub)
-    Tunnel
     Access (deploy SSH)`"]:::cf
     H["`**Lightsail**
     Mumbai · 1 GB · IPv6 only
