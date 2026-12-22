@@ -15,8 +15,14 @@ flowchart TD
     U(["`**Users**
     readers · writers · admins`"]):::user
     CF["`**Cloudflare**
-    5-min page cache, purged on change
-    image resizing · HSTS · Access`"]:::cf
+    DNS
+    Cache (5 min, purged via extras)
+    Rules (headers, rewrites)
+    Images (resizing)
+    Web Analytics
+    Workers Routes (ActivityPub)
+    Tunnel
+    Access (deploy SSH)`"]:::cf
     H["`**Lightsail**
     Mumbai · 1 GB · IPv6 only
     Ghost · MySQL · cloudflared · extras`"]:::host
