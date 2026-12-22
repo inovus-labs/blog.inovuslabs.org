@@ -44,6 +44,7 @@ The host has no inbound ports except SSH from one fixed IPv6 address. Everything
 | `.env.example` | Every setting, with where each secret comes from. Copy to `.env` (never committed) |
 | `ghost/Dockerfile` | Ghost image with the [ghos3](https://www.npmjs.com/package/ghos3) R2 storage adapter. Ghost and the adapter are pinned here |
 | `mysql/low-ram.cnf` | MySQL tuning for a 1 GB host |
+| `extras/` | Go service for the features Ghost lacks; for now, clearing Cloudflare's cache whenever the site changes. `deploy.sh` builds it, so the host gets only the binary |
 | `scripts/bootstrap-host.sh` | One-time host prep: swap, Docker, log rotation, unattended upgrades |
 | `scripts/restore.sh` | Replace the database from a `.sql` or `.sql.gz` dump |
 | `scripts/backup.sh` | Dump the DB and content, upload to R2, prune old copies |
@@ -69,8 +70,10 @@ The host has no inbound ports except SSH from one fixed IPv6 address. Everything
    docker compose up -d --wait mysql
    ./scripts/restore.sh dumps/<ghost-db-….sql.gz>
    docker compose run --rm --no-deps -T --entrypoint tar ghost -C /var/lib/ghost/content -xzf - < dumps/<ghost-content-….tar.gz>
-   docker compose up -d --wait
+   docker compose up -d --wait mysql ghost cloudflared
    ```
+
+   `extras` isn't started here: its binary comes only with a deploy, so it starts with the first one, at the end of step 7.
 
 6. Turn on backups:
 
@@ -83,6 +86,7 @@ The host has no inbound ports except SSH from one fixed IPv6 address. Everything
 7. Turn on deploys from GitHub Actions:
    - Make an SSH key pair. Put the private key in the `DEPLOY_SSH_KEY` secret of the repo's `production` environment. Add the public key to `~/.ssh/authorized_keys` as `restrict,from="fc00::/7" ssh-ed25519 …`, so it works only through the tunnel.
    - Put the host's new SSH host key in `.github/workflows/deploy.yml`, and its IPv6 address in the `blog-ssh` tunnel route (see Good to know).
+   - Run the first deploy: Actions → Deploy → Run workflow.
 
 ## Operations
 
@@ -90,6 +94,7 @@ The host has no inbound ports except SSH from one fixed IPv6 address. Everything
 |---|---|
 | Status | `docker compose ps` |
 | Logs | `docker compose logs --tail 200 ghost` |
+| Extras logs (cache purges) | `docker compose logs --tail 50 extras` |
 | Back up now | `sudo systemctl start inovus-blogs-backup` |
 | Backup history | `journalctl -u inovus-blogs-backup --since -3d` |
 | Restore from R2 | `docker compose run --rm rclone copy r2:inovus-blogs-backups/ghost/<file> /dumps/`, then `./scripts/restore.sh dumps/<file>` and `docker compose up -d` |
@@ -102,18 +107,18 @@ Every merge to `master` goes live by itself, usually within a minute:
 1. A change reaches `master` only through a pull request, and only one account can merge it.
 2. The merge starts the Deploy workflow (`.github/workflows/deploy.yml`). Merges that change only `README.md` or `renovate.json` don't deploy. Deploys run one at a time, in order.
 3. The workflow reaches the host's SSH through the Cloudflare Tunnel, at `blog-ssh.inovuslabs.org`. GitHub's runners have no IPv6, and the host's firewall lets in only one address, so this is the only way in. Cloudflare Access in front of that address lets in only the workflow's service token, and the host accepts the deploy key only through the tunnel.
-4. `scripts/deploy.sh` backs up the database and content, then ships the committed files, pulls and builds images, restarts only what changed, and waits until every container is healthy. On the host, this runs as its own systemd unit, `inovus-blogs-deploy`, so a dropped connection can't stop it halfway. That happens when cloudflared updates and restarts the tunnel the deploy came in through.
+4. `scripts/deploy.sh` builds the `extras` binary on the runner, backs up the database and content, then ships the committed files and that binary, pulls and builds images, restarts only what changed, and waits until every container is healthy. On the host, this runs as its own systemd unit, `inovus-blogs-deploy`, so a dropped connection can't stop it halfway. That happens when cloudflared updates and restarts the tunnel the deploy came in through.
 5. Last, it checks that the site answers and prints the live Ghost version.
 
 If a deploy fails, GitHub emails you, and the run's log in the Actions tab shows the failed step and the host's output. A run that fails before or during the backup has changed nothing on the host. To undo a change, merge a pull request that reverts it; for Ghost updates, see Good to know.
 
 - **Deploy again** without a change: Actions → Deploy → Run workflow.
-- **Deploy from your laptop**, if GitHub or the tunnel is down. With `master` pulled: `SSH_KEY=~/.ssh/<key> ./scripts/deploy.sh admin@<IPv6 address>`.
+- **Deploy from your laptop**, if GitHub or the tunnel is down. It needs Go, to build `extras`. With `master` pulled: `SSH_KEY=~/.ssh/<key> ./scripts/deploy.sh admin@<IPv6 address>`.
 - **Secrets** are in the repo's `production` environment, which only `master` can use: `DEPLOY_SSH_KEY`, and the Access service token as `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`. If the token expires or is rotated in Cloudflare, update those two.
 
 ## Updates
 
-- [Renovate](https://github.com/apps/renovate) opens a pull request on the 1st of each month for each pinned version with a newer release: Ghost and the adapter in `ghost/Dockerfile`, and MySQL (8.4 releases only), cloudflared and rclone in `docker-compose.yml`. It runs as Mend's free Renovate app. Its Dependency Dashboard (issue #1) opens while updates are pending and closes itself once none are left; ticking an update there opens its pull request without waiting for the 1st.
+- [Renovate](https://github.com/apps/renovate) opens a pull request on the 1st of each month for each pinned version with a newer release: Ghost and the adapter in `ghost/Dockerfile`, and MySQL (8.4 releases only), cloudflared and rclone in `docker-compose.yml`, Go and its one library in `extras/go.mod`, and the actions in `.github/workflows/`. It runs as Mend's free Renovate app. Its Dependency Dashboard (issue #1) opens while updates are pending and closes itself once none are left; ticking an update there opens its pull request without waiting for the 1st.
 - Nothing merges by itself. Merging a pull request deploys it; see [Deploys](#deploys).
 - The server's Debian packages update themselves: `bootstrap-host.sh` turns on daily security updates. Kernel updates need a reboot, which never happens on its own. Now and then, check for `/var/run/reboot-required`, and if it exists, run `sudo reboot`. The site is down for about a minute, and every container starts again by itself.
 - Docker itself comes from Docker's own package source, which the automatic updates skip. Every month or two, run `sudo apt update && sudo apt upgrade`. Docker's `live-restore` setting keeps the containers running through patch updates; a bigger version jump restarts them briefly.
@@ -137,10 +142,14 @@ If a deploy fails, GitHub emails you, and the run's log in the Actions tab shows
 - **`master` is protected.** Every change goes through a pull request, admins included, and only one account can merge (Settings → Branches).
 - **Some settings live in Cloudflare, outside this repo.** All are on `blog.inovuslabs.org` unless noted:
   - A rule serves `/.well-known/site.standard.publication` and adds the matching `<link>` tag to every page. Ghost can't serve `/.well-known/` files.
-  - A cache rule caches pages for as long as Ghost's `Cache-Control` allows: 5 minutes, set by `caching__frontend__maxAge`. It skips Ghost's admin, members, preview and email paths, and any visitor with a member or staff cookie. Ghost doesn't clear Cloudflare's cache on publish, so a new or edited post can take 5 minutes to show. To show it at once, purge its URL in Cloudflare.
+  - A cache rule caches pages for as long as Ghost's `Cache-Control` allows: 5 minutes, set by `caching__frontend__maxAge`. It skips Ghost's admin, members, preview and email paths, and any visitor with a member or staff cookie. Ghost doesn't clear Cloudflare's cache itself, so `extras` does it (see below).
   - A response header rule adds `Strict-Transport-Security: max-age=31536000`.
   - The minimum TLS version is 1.2, for the whole `inovuslabs.org` zone.
   - `blog-ssh.inovuslabs.org` is a tunnel route to the host's SSH, for the deploy workflow. An Access application in front of it lets in only the workflow's service token.
+- **Cache purging.** Whenever the public site changes, Ghost fires its Site changed webhook, and `extras` clears `blog.inovuslabs.org` from Cloudflare's cache. This covers publishing, editing a published post, unpublishing, scheduled posts going live, settings and theme changes. Saving a draft doesn't fire it.
+  - The webhook is in Ghost Admin → Settings → Integrations → Extras, with the event Site changed (rebuild), the target URL `http://extras.internal:8080/hooks/site-changed`, and `GHOST_WEBHOOK_SECRET` as its secret. It lives in the database, so a restore brings it back.
+  - Purges wait 3 seconds to group the events from one edit, and are at least 15 seconds apart. Cloudflare's Free plan allows 5 a minute, shared by the whole account.
+  - If a purge fails, the service logs it and retries for about 2 minutes. After that, pages are still at most 5 minutes stale.
 - **DNS:** a wildcard `*.inovuslabs.org` record exists. If the `blog` record is ever missing, visitors get Netlify 404s. If it points anywhere but the tunnel, they get Cloudflare error 1000.
 - **Capacity:** the plan's CPU is burstable, with a 10% sustained baseline. While burst credit lasts, Ghost serves about 10 uncached pages a second comfortably. Sustained, expect about 1–2. Re-measure with `loadtest/ghost.js` (k6) against a test install with `R2_PATH_PREFIX=loadtest`.
 - **Lost videos:** 10 videos uploaded during the Koyeb era were already gone before the migration, because Koyeb's disk was ephemeral.
