@@ -69,6 +69,8 @@ services:
       storage__s3__secretAccessKey: ${R2_SECRET_ACCESS_KEY:?}
       AWS_REQUEST_CHECKSUM_CALCULATION: WHEN_REQUIRED
       AWS_RESPONSE_CHECKSUM_VALIDATION: WHEN_REQUIRED
+      # Cloudflare resizes images; this stops Ghost's <name>_o copies.
+      imageOptimization__resize: "false"
 
       mail__transport: SMTP
       mail__from: ${MAIL_FROM:?}
