@@ -12,8 +12,8 @@ config:
 flowchart TD
     GH[GitHub · master<br/>Mend Renovate · monthly PRs]:::ops
     R[Readers]:::user
-    CF[Cloudflare · 5-min page cache<br/>HSTS · Access · site.standard rule]:::cf
-    H[Lightsail · Mumbai · 1 GB<br/>cloudflared · Ghost · MySQL]:::host
+    CF[Cloudflare · 5-min page cache, purged on change<br/>HSTS · Access · site.standard rule]:::cf
+    H[Lightsail · Mumbai · 1 GB<br/>cloudflared · Ghost · MySQL · extras]:::host
     BK[(R2 · backups<br/>private · 30 days)]:::data
     BS[Better Stack · uptime<br/>status.inovuslabs.org]:::alert
     UP[(R2 · inovus-blogs<br/>public)]:::data
