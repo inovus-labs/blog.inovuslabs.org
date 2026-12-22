@@ -108,6 +108,34 @@ services:
       - ghost
     logging: *logging
 
+  extras:
+    # The binary is built by deploy.sh; see extras/Dockerfile.
+    build:
+      context: ./extras
+      provenance: false
+    image: inovus-blogs/extras:local
+    container_name: inovus-blogs-extras
+    restart: unless-stopped
+    environment:
+      GHOST_URL: ${GHOST_URL:?}
+      GHOST_WEBHOOK_SECRET: ${GHOST_WEBHOOK_SECRET:?}
+      CLOUDFLARE_ZONE_ID: ${CLOUDFLARE_ZONE_ID:?}
+      CLOUDFLARE_PURGE_TOKEN: ${CLOUDFLARE_PURGE_TOKEN:?}
+      # Go doesn't read the container's memory cap; this makes it collect garbage before reaching it.
+      GOMEMLIMIT: 24MiB
+    networks:
+      default:
+        # Ghost only sends webhooks to host names that contain a dot.
+        aliases: [extras.internal]
+    mem_limit: 32m
+    healthcheck:
+      test: ["CMD", "/extras", "-healthcheck"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    logging: *logging
+
   rclone:
     image: rclone/rclone:1.76.1
     profiles: ["tools"]
