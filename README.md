@@ -61,7 +61,7 @@ The host has no inbound ports except SSH from one fixed IPv6 address. Everything
 | `.github/workflows/deploy.yml` | Runs `deploy.sh` on every merge to `master`, over SSH through the tunnel |
 | `systemd/` | Timer that runs `backup.sh` nightly |
 | `loadtest/ghost.js` | k6 stress test |
-| `renovate.json` | Monthly update pull requests for every pinned version |
+| `renovate.json` | Weekly update pull requests for every pinned version |
 
 ## Set up a host
 
@@ -127,7 +127,7 @@ If a deploy fails, GitHub emails you, and the run's log in the Actions tab shows
 
 ## Updates
 
-- [Renovate](https://github.com/apps/renovate) opens a pull request on the 1st of each month for each pinned version with a newer release: Ghost and the adapter in `ghost/Dockerfile`, and MySQL (8.4 releases only), cloudflared and rclone in `docker-compose.yml`, Go and its one library in `extras/go.mod`, and the actions in `.github/workflows/`. It runs as Mend's free Renovate app. Its Dependency Dashboard (issue #1) opens while updates are pending and closes itself once none are left; ticking an update there opens its pull request without waiting for the 1st.
+- [Renovate](https://github.com/apps/renovate) opens a pull request every Monday for each pinned version with a newer release: Ghost and the adapter in `ghost/Dockerfile`, and MySQL (8.4 releases only), cloudflared and rclone in `docker-compose.yml`, Go and its one library in `extras/go.mod`, and the actions in `.github/workflows/`. Weekly, because Ghost ships security fixes in ordinary releases and publishes the details about a week later. It runs as Mend's free Renovate app. Its Dependency Dashboard (issue #1) opens while updates are pending and closes itself once none are left; ticking an update there opens its pull request without waiting for Monday.
 - Nothing merges by itself. Merging a pull request deploys it; see [Deploys](#deploys).
 - The server's Debian packages update themselves: `bootstrap-host.sh` turns on daily security updates. Kernel updates need a reboot, which never happens on its own. Now and then, check for `/var/run/reboot-required`, and if it exists, run `sudo reboot`. The site is down for about a minute, and every container starts again by itself.
 - Docker itself comes from Docker's own package source, which the automatic updates skip. Every month or two, run `sudo apt update && sudo apt upgrade`. Docker's `live-restore` setting keeps the containers running through patch updates; a bigger version jump restarts them briefly.
