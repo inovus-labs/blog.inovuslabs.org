@@ -10,16 +10,25 @@ config:
     wrappingWidth: 400
 ---
 flowchart TD
-    GH[GitHub · master<br/>Mend Renovate · monthly PRs]:::ops
-    R[Readers]:::user
-    CF[Cloudflare · 5-min page cache, purged on change<br/>HSTS · Access · site.standard rule]:::cf
-    H[Lightsail · Mumbai · 1 GB<br/>cloudflared · Ghost · MySQL · extras]:::host
-    BK[(R2 · backups<br/>private · 30 days)]:::data
-    BS[Better Stack · uptime<br/>status.inovuslabs.org]:::alert
-    UP[(R2 · inovus-blogs<br/>public)]:::data
+    GH["`**GitHub**
+    Actions · Renovate`"]:::ops
+    U(["`**Users**
+    readers · writers · admins`"]):::user
+    CF["`**Cloudflare**
+    5-min page cache, purged on change
+    HSTS · Access`"]:::cf
+    H["`**Lightsail**
+    Mumbai · 1 GB · IPv6 only
+    Ghost · MySQL · cloudflared · extras`"]:::host
+    BK[("`**R2 · backups**
+    private · kept 30 days`")]:::data
+    BS["`**Better Stack**
+    uptime · status.inovuslabs.org`"]:::alert
+    UP[("`**R2 · uploads**
+    inovus-blogs · public`")]:::data
 
     GH -->|Deploys on merge| CF
-    R -->|HTTPS| CF
+    U -->|HTTPS| CF
     CF -->|Tunnel · web and SSH| H
     H -.->|Nightly backup| BK
     H -.->|Heartbeat| BS
