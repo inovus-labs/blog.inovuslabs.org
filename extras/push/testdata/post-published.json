@@ -1,0 +1,41 @@
+{
+  "event": "post.published",
+  "post": {
+    "current": {
+      "id": "6b2e13c1bc85e900011e713d",
+      "uuid": "6093a06b-1e6d-4e78-94c6-dbb79642dfd5",
+      "title": "ഒരു പരീക്ഷണം: draft then publish",
+      "slug": "oru-priikssnnn-draft-then-publish",
+      "status": "published",
+      "visibility": "public",
+      "url": "https://blog.example.org/oru-priikssnnn-draft-then-publish/",
+      "custom_excerpt": "A custom excerpt, with Malayalam: ഇതൊരു പരീക്ഷണമാണ്.",
+      "excerpt": "A custom excerpt, with Malayalam: ഇതൊരു പരീക്ഷണമാണ്.",
+      "feature_image": "https://blog-assets.inovuslabs.org/2026/12/example.png",
+      "feature_image_alt": null,
+      "featured": false,
+      "published_at": "2026-12-25T06:57:05.000Z",
+      "updated_at": "2026-12-25T06:57:05.000Z",
+      "email_only": false,
+      "tags": [
+        {
+          "id": "6b2e13c1bc85e900011e713e",
+          "name": "Electronics",
+          "slug": "electronics",
+          "visibility": "public"
+        },
+        {
+          "id": "6b2e13c1bc85e900011e713f",
+          "name": "#no-push",
+          "slug": "hash-no-push",
+          "visibility": "internal"
+        }
+      ]
+    },
+    "previous": {
+      "status": "draft",
+      "updated_at": "2026-12-25T06:57:05.000Z",
+      "published_at": null
+    }
+  }
+}
