@@ -58,10 +58,10 @@ The host has no inbound ports except SSH from one fixed IPv6 address. Everything
 | `ghost/Dockerfile` | Ghost image with the [ghos3](https://www.npmjs.com/package/ghos3) R2 storage adapter. Ghost and the adapter are pinned here |
 | `ghost/s3-adapter.js` | The storage adapter Ghost uses: ghos3, but each upload is stored under a random 10-character ID instead of its own name |
 | `mysql/low-ram.cnf` | MySQL tuning for a 1 GB host |
-| `extras/` | Go service for the features Ghost lacks; for now, clearing Cloudflare's cache whenever the site changes. `deploy.sh` builds it, so the host gets only the binary |
+| `extras/` | Go service for the features Ghost lacks: clearing Cloudflare's cache whenever the site changes, and browser notifications for new posts. `deploy.sh` builds it, so the host gets only the binary |
 | `scripts/bootstrap-host.sh` | One-time host prep: swap, Docker, log rotation, unattended upgrades |
 | `scripts/restore.sh` | Replace the database from a `.sql` or `.sql.gz` dump |
-| `scripts/backup.sh` | Dump the DB and content, upload to R2, prune old copies |
+| `scripts/backup.sh` | Dump the DB and content, copy the push subscriptions, upload to R2, prune old copies |
 | `scripts/deploy.sh` | Deploy `master`: back up, update files and images, restart what changed |
 | `.github/workflows/deploy.yml` | Runs `deploy.sh` on every merge to `master`, over SSH through the tunnel |
 | `systemd/` | Timer that runs `backup.sh` nightly |
@@ -92,7 +92,7 @@ The host has no inbound ports except SSH from one fixed IPv6 address. Everything
 6. Turn on backups:
 
    ```sh
-   ./scripts/backup.sh          # check both files land in r2:inovus-blogs-backups/ghost/
+   ./scripts/backup.sh          # check the db and content files land in r2:inovus-blogs-backups/ghost/
    sudo install -m 644 systemd/inovus-blogs-backup.* /etc/systemd/system/
    sudo systemctl daemon-reload && sudo systemctl enable --now inovus-blogs-backup.timer
    ```
@@ -108,10 +108,11 @@ The host has no inbound ports except SSH from one fixed IPv6 address. Everything
 |---|---|
 | Status | `docker compose ps` |
 | Logs | `docker compose logs --tail 200 ghost` |
-| Extras logs (cache purges) | `docker compose logs --tail 50 extras` |
+| Extras logs (cache purges, notifications) | `docker compose logs --tail 50 extras` |
 | Back up now | `sudo systemctl start inovus-blogs-backup` |
 | Backup history | `journalctl -u inovus-blogs-backup --since -3d` |
 | Restore from R2 | `docker compose run --rm rclone copy r2:inovus-blogs-backups/ghost/<file> /dumps/`, then `./scripts/restore.sh dumps/<file>` and `docker compose up -d` |
+| Restore push subscriptions | Copy an `extras-push-….json.gz` from R2 as above, `gunzip` it and `chmod 644` it (the service runs as uid 65534), then `docker compose stop extras && docker compose cp dumps/<file> extras:/data/push.json && docker compose start extras` |
 | Deploy | Merge to `master`; see [Deploys](#deploys) |
 
 ## Deploys
@@ -168,6 +169,7 @@ If a deploy fails, GitHub emails you, and the run's log in the Actions tab shows
   - The webhook is in Ghost Admin → Settings → Integrations → Extras, with the event Site changed (rebuild), the target URL `http://extras.internal:8080/hooks/site-changed`, and `GHOST_WEBHOOK_SECRET` as its secret. It lives in the database, so a restore brings it back.
   - Purges wait 3 seconds to group the events from one edit, and are at least 15 seconds apart. Cloudflare's Free plan allows 5 a minute, shared by the whole account.
   - If a purge fails, the service logs it and retries for about 2 minutes. After that, pages are still at most 5 minutes stale.
+- **Push notifications.** `extras` can send browser notifications for new posts, through the browsers' own push services, which cost nothing and work over IPv6. It is off while `VAPID_PRIVATE_KEY` is empty; `cd extras && go run . -vapid-keys` makes a key. The key must never change: a new one silently cuts off every subscriber, and `.env` isn't backed up, so keep a copy elsewhere. Subscriptions are in `/data/push.json` on the `inovus-blogs-extras-data` volume, which `backup.sh` copies when it exists.
 - **Visitor analytics** come from Cloudflare Web Analytics, with Google Analytics alongside for its history. Both scripts are in Ghost Admin → Settings → Code injection → Site header, which lives in the database. The Cloudflare snippet is installed by hand there, not by Cloudflare's automatic setup, which on the Free plan covers every `inovuslabs.org` subdomain and Ghost Admin too. Ghost's own web analytics stays off: it needs Tinybird, which has no IPv6, and Ghost greys out its switch until Tinybird is set up.
 - **DNS:** a wildcard `*.inovuslabs.org` record exists. If the `blog` record is ever missing, visitors get Netlify 404s. If it points anywhere but the tunnel, they get Cloudflare error 1000.
 - **Capacity:** the plan's CPU is burstable, with a 10% sustained baseline. While burst credit lasts, Ghost serves about 10 uncached pages a second comfortably. Sustained, expect about 1–2. Re-measure with `loadtest/ghost.js` (k6) against a test install with `R2_PATH_PREFIX=loadtest`.
