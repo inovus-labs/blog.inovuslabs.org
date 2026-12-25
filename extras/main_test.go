@@ -4,10 +4,17 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"inovus-blogs/extras/push"
 )
 
 var secret = []byte("s3cret")
@@ -36,8 +43,11 @@ func TestValidSignature(t *testing.T) {
 }
 
 func TestGhostWebhook(t *testing.T) {
-	var events []string
-	handler := ghostWebhook(secret, func(event string) { events = append(events, event) })
+	var events, bodies []string
+	handler := ghostWebhook(secret, func(event string, body []byte) {
+		events = append(events, event)
+		bodies = append(bodies, string(body))
+	})
 	post := func(body, signature string) int {
 		req := httptest.NewRequest(http.MethodPost, "/hooks/site-changed", strings.NewReader(body))
 		if signature != "" {
@@ -64,5 +74,67 @@ func TestGhostWebhook(t *testing.T) {
 	}
 	if want := []string{"site.changed", "unknown event"}; strings.Join(events, ",") != strings.Join(want, ",") {
 		t.Errorf("events = %q, want %q", events, want)
+	}
+	if want := []string{body, "{}"}; strings.Join(bodies, "|") != strings.Join(want, "|") {
+		t.Errorf("bodies = %q, want %q", bodies, want)
+	}
+}
+
+func TestRoutes(t *testing.T) {
+	fixture, err := os.ReadFile("push/testdata/post-published.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload map[string]any
+	json.Unmarshal(fixture, &payload)
+	current := payload["post"].(map[string]any)["current"].(map[string]any)
+	current["tags"] = []any{}
+	current["published_at"] = time.Now().UTC().Format(time.RFC3339)
+	published, _ := json.Marshal(payload)
+	payload["event"] = "post.published.edited"
+	edited, _ := json.Marshal(payload)
+
+	call := func(mux http.Handler, method, path, body string) int {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		if body != "" {
+			req.Header.Set("X-Ghost-Signature", sign(body, "1"))
+		}
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	purges := 0
+	off := routes(secret, func() { purges++ }, nil)
+	if code := call(off, "GET", "/health", ""); code != http.StatusOK {
+		t.Errorf("health: %d", code)
+	}
+	if code := call(off, "POST", "/hooks/site-changed", `{"event":"site.changed"}`); code != http.StatusAccepted || purges != 1 {
+		t.Errorf("site-changed: %d, %d purges", code, purges)
+	}
+	if code := call(off, "POST", "/hooks/post-published", string(published)); code != http.StatusAccepted {
+		t.Errorf("post-published with push off: %d", code)
+	}
+	if code := call(off, "GET", "/push/key", ""); code != http.StatusNotFound {
+		t.Errorf("the webhook port serves /push/key: %d", code)
+	}
+
+	private, _, _ := push.NewKey()
+	site, _ := url.Parse("https://blog.example.org")
+	file := filepath.Join(t.TempDir(), "push.json")
+	pusher, err := push.New(private, site, file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	on := routes(secret, func() { purges++ }, pusher)
+	sent := func() string { b, _ := os.ReadFile(file); return string(b) }
+	if code := call(on, "POST", "/hooks/post-published", string(edited)); code != http.StatusAccepted || sent() != "" {
+		t.Errorf("another event was handled: %d %q", code, sent())
+	}
+	if code := call(on, "POST", "/hooks/post-published", string(published)); code != http.StatusAccepted || !strings.Contains(sent(), "6b2e13c1bc85e900011e713d") {
+		t.Errorf("post.published was not handled: %d %q", code, sent())
+	}
+	if purges != 1 {
+		t.Errorf("post-published purged the cache")
 	}
 }
