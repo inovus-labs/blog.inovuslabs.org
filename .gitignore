@@ -4,3 +4,4 @@ dumps/
 docs/
 loadtest/results/
 extras/extras
+extras/data/push.json*
