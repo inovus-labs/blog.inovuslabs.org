@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -21,6 +22,7 @@ import (
 
 	"inovus-blogs/extras/purge"
 	"inovus-blogs/extras/push"
+	"inovus-blogs/extras/standardsite"
 )
 
 const (
@@ -45,6 +47,8 @@ func main() {
 			}
 			fmt.Printf("VAPID_PRIVATE_KEY=%s\n# Public key, served at /push/key: %s\n", private, public)
 			return
+		case "-document-links":
+			os.Exit(backfill(os.Args[2:]))
 		}
 	}
 
@@ -68,14 +72,21 @@ func main() {
 		log.Printf("push is on, for pages on port %s", publicPort)
 	}
 
-	mux := routes(secret, purger.Queue, pusher)
+	documents, err := documentWriter()
+	if err != nil {
+		log.Printf("document links are off: %v", err)
+	} else {
+		log.Print("document links are on")
+	}
+
+	mux := routes(secret, purger.Queue, pusher, documents)
 	server := &http.Server{Addr: ":" + port, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	log.Printf("listening on port %s", port)
 	log.Fatal(server.ListenAndServe())
 }
 
-// routes serves Ghost's webhooks; pusher is nil while push is off.
-func routes(secret []byte, purge func(), pusher *push.Service) *http.ServeMux {
+// routes serves Ghost's webhooks; pusher and documents are nil while they are off.
+func routes(secret []byte, purge func(), pusher *push.Service, documents *standardsite.Writer) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(http.ResponseWriter, *http.Request) {})
 	mux.Handle("POST /hooks/site-changed", ghostWebhook(secret, func(event string, _ []byte) {
@@ -83,16 +94,54 @@ func routes(secret []byte, purge func(), pusher *push.Service) *http.ServeMux {
 		purge()
 	}))
 	mux.Handle("POST /hooks/post-published", ghostWebhook(secret, func(event string, body []byte) {
-		switch {
-		case event != "post.published":
+		if event != "post.published" {
 			log.Printf("%s: ignored, this hook is for post.published", event)
-		case pusher == nil:
-			log.Printf("%s: ignored, push is off", event)
-		default:
+			return
+		}
+		// Right away, so the link is in before the purge for the publish runs.
+		if documents != nil {
+			go documents.Published(body)
+		}
+		if pusher == nil {
+			log.Printf("%s: not pushed, push is off", event)
+		} else {
 			pusher.Published(body)
 		}
 	}))
 	return mux
+}
+
+func documentWriter() (*standardsite.Writer, error) {
+	key := os.Getenv("GHOST_ADMIN_API_KEY")
+	if key == "" {
+		return nil, errors.New("GHOST_ADMIN_API_KEY is not set")
+	}
+	internal, err := url.Parse(os.Getenv("GHOST_INTERNAL_URL"))
+	if err != nil || internal.Host == "" {
+		return nil, fmt.Errorf("GHOST_INTERNAL_URL is not a URL: %q", os.Getenv("GHOST_INTERNAL_URL"))
+	}
+	site, err := url.Parse(os.Getenv("GHOST_URL"))
+	if err != nil || site.Host == "" {
+		return nil, fmt.Errorf("GHOST_URL is not a URL: %q", os.Getenv("GHOST_URL"))
+	}
+	return standardsite.New(key, internal, site)
+}
+
+// backfill runs "-document-links [-write] [slug...]": without -write it only reports.
+func backfill(args []string) int {
+	write := len(args) > 0 && args[0] == "-write"
+	if write {
+		args = args[1:]
+	}
+	documents, err := documentWriter()
+	if err == nil {
+		err = documents.Backfill(os.Stdout, write, args)
+	}
+	if err != nil {
+		log.Print(err)
+		return 1
+	}
+	return 0
 }
 
 func env(name string) string {
