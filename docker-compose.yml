@@ -128,6 +128,9 @@ services:
       CLOUDFLARE_PURGE_TOKEN: ${CLOUDFLARE_PURGE_TOKEN:?}
       # Empty turns push off.
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      # Empty turns document links off.
+      GHOST_ADMIN_API_KEY: ${GHOST_ADMIN_API_KEY:-}
+      GHOST_INTERNAL_URL: http://ghost:2368
       # Go doesn't read the container's memory cap; this makes it collect garbage before reaching it.
       GOMEMLIMIT: 24MiB
     networks:
