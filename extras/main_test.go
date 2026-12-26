@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"inovus-blogs/extras/push"
+	"inovus-blogs/extras/standardsite"
 )
 
 var secret = []byte("s3cret")
@@ -105,7 +107,7 @@ func TestRoutes(t *testing.T) {
 	}
 
 	purges := 0
-	off := routes(secret, func() { purges++ }, nil)
+	off := routes(secret, func() { purges++ }, nil, nil)
 	if code := call(off, "GET", "/health", ""); code != http.StatusOK {
 		t.Errorf("health: %d", code)
 	}
@@ -126,7 +128,7 @@ func TestRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	on := routes(secret, func() { purges++ }, pusher)
+	on := routes(secret, func() { purges++ }, pusher, nil)
 	sent := func() string { b, _ := os.ReadFile(file); return string(b) }
 	if code := call(on, "POST", "/hooks/post-published", string(edited)); code != http.StatusAccepted || sent() != "" {
 		t.Errorf("another event was handled: %d %q", code, sent())
@@ -136,5 +138,48 @@ func TestRoutes(t *testing.T) {
 	}
 	if purges != 1 {
 		t.Errorf("post-published purged the cache")
+	}
+}
+
+// The link is written even while push is off, and only for post.published.
+func TestRoutesDocumentLinks(t *testing.T) {
+	writes := make(chan string, 2)
+	ghost := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut {
+			body, _ := io.ReadAll(r.Body)
+			writes <- string(body)
+			io.WriteString(w, `{"posts":[{}]}`)
+			return
+		}
+		io.WriteString(w, `{"posts":[{"id":"6b2e13c1bc85e900011e713d","slug":"hello","url":"https://blog.example.org/hello/","status":"published","visibility":"public","published_at":"2026-12-26T10:10:46.000Z","updated_at":"2026-12-26T10:10:46.000Z","codeinjection_head":null}]}`)
+	}))
+	defer ghost.Close()
+	internal, _ := url.Parse(ghost.URL)
+	site, _ := url.Parse("https://blog.example.org")
+	documents, err := standardsite.New("6b2fda3a393f42000140bc9d:0123456789abcdef", internal, site)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := routes(secret, func() {}, nil, documents)
+	call := func(body string) {
+		req := httptest.NewRequest(http.MethodPost, "/hooks/post-published", strings.NewReader(body))
+		req.Header.Set("X-Ghost-Signature", sign(body, "1"))
+		mux.ServeHTTP(httptest.NewRecorder(), req)
+	}
+
+	call(`{"event":"post.published.edited","post":{"current":{"id":"6b2e13c1bc85e900011e713d"}}}`)
+	call(`{"event":"post.published","post":{"current":{"id":"6b2e13c1bc85e900011e713d"}}}`)
+	select {
+	case body := <-writes:
+		if !strings.Contains(body, `site.standard.document/`) || !strings.Contains(body, `"updated_at":"2026-12-26T10:10:46.000Z"`) {
+			t.Errorf("wrote %s", body)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no link was written")
+	}
+	select {
+	case body := <-writes:
+		t.Errorf("post.published.edited wrote %s", body)
+	case <-time.After(100 * time.Millisecond):
 	}
 }
