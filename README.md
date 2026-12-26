@@ -74,7 +74,7 @@ The host has no inbound ports except SSH from one fixed IPv6 address. Everything
 2. Copy the repo to `/opt/inovus-blogs`, then run `sudo ./scripts/bootstrap-host.sh` and log in again.
 3. `cp .env.example .env && chmod 600 .env`, then fill it in. Generate the two MySQL passwords with `openssl rand -hex 24`.
 4. In Cloudflare, create a tunnel and put its token in `.env`. Add the public hostname `blog.inovuslabs.org` → `http://ghost:2368`. The `blog` DNS record must be a proxied CNAME to `<tunnel-id>.cfargotunnel.com`.
-5. Start MySQL and load the latest backup from R2: the database, then the content archive, which holds the Ruby theme, routes and redirects.
+5. Start MySQL and load the latest backup from R2: the database, then the content archive, which holds the Nova theme, routes and redirects.
 
    ```sh
    mkdir -p dumps               # as your user; Docker would create it as root
@@ -137,7 +137,7 @@ If a deploy fails, GitHub emails you, and the run's log in the Actions tab shows
 - Nothing merges by itself. Merging a pull request deploys it; see [Deploys](#deploys).
 - The server's Debian packages update themselves: `bootstrap-host.sh` turns on daily security updates. Kernel updates need a reboot, which never happens on its own. Now and then, check for `/var/run/reboot-required`, and if it exists, run `sudo reboot`. The site is down for about a minute, and every container starts again by itself.
 - Docker itself comes from Docker's own package source, which the automatic updates skip. Every month or two, run `sudo apt update && sudo apt upgrade`. Docker's `live-restore` setting keeps the containers running through patch updates; a bigger version jump restarts them briefly.
-- The Ruby theme isn't part of the image or tracked by Renovate. It lives in Ghost's content, like any uploaded theme, and is in every nightly backup. To update it, upload a newer release of [Ruby](https://github.com/TryGhost/Ruby) in Ghost Admin's design settings.
+- The [Nova](https://github.com/decoded-cipher/nova) theme isn't part of the image or tracked by Renovate. It lives in Ghost's content, like any uploaded theme, and is in every nightly backup. To update it, upload `nova.zip` from its [latest release](https://github.com/decoded-cipher/nova/releases/latest) in Ghost Admin's design settings, keeping that file name.
 
 ## Backups
 
