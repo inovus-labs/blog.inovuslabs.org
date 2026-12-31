@@ -60,8 +60,9 @@ The host has no inbound ports except SSH from one fixed IPv6 address. Everything
 | `mysql/low-ram.cnf` | MySQL tuning for a 1 GB host |
 | `extras/` | Go service for the features Ghost lacks: clearing Cloudflare's cache whenever the site changes, browser notifications for new posts, and each new post's Standard.site document link. `deploy.sh` builds it, so the host gets only the binary |
 | `scripts/bootstrap-host.sh` | One-time host prep: swap, Docker, log rotation, unattended upgrades |
-| `scripts/restore.sh` | Replace the database from a `.sql` or `.sql.gz` dump |
-| `scripts/backup.sh` | Dump the DB and content, copy the push subscriptions, upload to R2, prune old copies |
+| `scripts/extras-db.sh` | Create the `extras` database and its user next to Ghost's. `deploy.sh` runs it every time |
+| `scripts/restore.sh` | Replace the `ghost` or `extras` database from a `.sql` or `.sql.gz` dump of it |
+| `scripts/backup.sh` | Put dumps of both databases and the content in one `.tar`, upload it to R2, prune old ones |
 | `scripts/deploy.sh` | Deploy `master`: back up, update files and images, restart what changed |
 | `.github/workflows/deploy.yml` | Runs `deploy.sh` on every merge to `master`, over SSH through the tunnel |
 | `systemd/` | Timer that runs `backup.sh` nightly |
@@ -72,18 +73,19 @@ The host has no inbound ports except SSH from one fixed IPv6 address. Everything
 
 1. Create a Lightsail instance with Debian and the 1 GB IPv6-only plan, in `ap-south-1`. In its firewall, allow only SSH, and only from your IPv6 address.
 2. Copy the repo to `/opt/inovus-blogs`, then run `sudo ./scripts/bootstrap-host.sh` and log in again.
-3. `cp .env.example .env && chmod 600 .env`, then fill it in. Generate the two MySQL passwords with `openssl rand -hex 24`.
+3. `cp .env.example .env && chmod 600 .env`, then fill it in. Generate the three MySQL passwords with `openssl rand -hex 24`.
 4. In Cloudflare, create a tunnel and put its token in `.env`. Add the public hostname `blog.inovuslabs.org` → `http://ghost:2368`, and above it the same hostname with the path `^/push/` → `http://extras:8081`. The `blog` DNS record must be a proxied CNAME to `<tunnel-id>.cfargotunnel.com`.
-5. Start MySQL and load the latest backup from R2: the database, then the content archive, which holds the Nova theme, routes and redirects.
+5. Start MySQL and load the latest backup from R2, `inovus-blogs-<time>.tar`. It holds the two databases and the content archive, with the Nova theme, routes and redirects.
 
    ```sh
    mkdir -p dumps               # as your user; Docker would create it as root
    docker compose run --rm rclone lsf r2:inovus-blogs-backups/ghost/
-   docker compose run --rm rclone copy r2:inovus-blogs-backups/ghost/<ghost-db-….sql.gz> /dumps/
-   docker compose run --rm rclone copy r2:inovus-blogs-backups/ghost/<ghost-content-….tar.gz> /dumps/
+   docker compose run --rm rclone copy r2:inovus-blogs-backups/ghost/<backup>.tar /dumps/
+   tar -xf dumps/<backup>.tar -C dumps
    docker compose up -d --wait mysql
-   ./scripts/restore.sh dumps/<ghost-db-….sql.gz>
-   docker compose run --rm --no-deps -T --entrypoint tar ghost -C /var/lib/ghost/content -xzf - < dumps/<ghost-content-….tar.gz>
+   ./scripts/restore.sh dumps/<backup>/ghost-db.sql.gz
+   ./scripts/restore.sh dumps/<backup>/extras-db.sql.gz
+   docker compose run --rm --no-deps -T --entrypoint tar ghost -C /var/lib/ghost/content -xzf - < dumps/<backup>/ghost-content.tar.gz
    docker compose up -d --wait mysql ghost cloudflared
    ```
 
@@ -92,7 +94,7 @@ The host has no inbound ports except SSH from one fixed IPv6 address. Everything
 6. Turn on backups:
 
    ```sh
-   ./scripts/backup.sh          # check the db and content files land in r2:inovus-blogs-backups/ghost/
+   ./scripts/backup.sh          # check that inovus-blogs-<time>.tar lands in r2:inovus-blogs-backups/ghost/
    sudo install -m 644 systemd/inovus-blogs-backup.* /etc/systemd/system/
    sudo systemctl daemon-reload && sudo systemctl enable --now inovus-blogs-backup.timer
    ```
@@ -111,8 +113,7 @@ The host has no inbound ports except SSH from one fixed IPv6 address. Everything
 | Extras logs (cache purges, notifications, document links) | `docker compose logs --tail 50 extras` |
 | Back up now | `sudo systemctl start inovus-blogs-backup` |
 | Backup history | `journalctl -u inovus-blogs-backup --since -3d` |
-| Restore from R2 | `docker compose run --rm rclone copy r2:inovus-blogs-backups/ghost/<file> /dumps/`, then `./scripts/restore.sh dumps/<file>` and `docker compose up -d` |
-| Restore push subscriptions | Copy an `extras-push-….json.gz` from R2 as above, `gunzip` it and `chmod 644` it (the service runs as uid 65534), then `docker compose stop extras && docker compose cp dumps/<file> extras:/data/push.json && docker compose start extras` |
+| Restore from R2 | `docker compose run --rm rclone copy r2:inovus-blogs-backups/ghost/<backup>.tar /dumps/`, `tar -xf dumps/<backup>.tar -C dumps`, then `./scripts/restore.sh dumps/<backup>/ghost-db.sql.gz` (or `extras-db.sql.gz`) and `docker compose up -d`. The other database isn't touched. Delete the unpacked folder afterwards |
 | Deploy | Merge to `master`; see [Deploys](#deploys) |
 
 ## Deploys
@@ -122,7 +123,7 @@ Every merge to `master` goes live by itself, usually within a minute:
 1. A change reaches `master` only through a pull request, and only one account can merge it.
 2. The merge starts the Deploy workflow (`.github/workflows/deploy.yml`). Merges that change only `README.md` or `renovate.json` don't deploy. Deploys run one at a time, in order.
 3. The workflow reaches the host's SSH through the Cloudflare Tunnel, at `blog-ssh.inovuslabs.org`. GitHub's runners have no IPv6, and the host's firewall lets in only one address, so this is the only way in. Cloudflare Access in front of that address lets in only the workflow's service token, and the host accepts the deploy key only through the tunnel.
-4. `scripts/deploy.sh` builds the `extras` binary on the runner, backs up the database and content, then ships the committed files and that binary, pulls and builds images, restarts only what changed, and waits until every container is healthy. On the host, this runs as its own systemd unit, `inovus-blogs-deploy`, so a dropped connection can't stop it halfway. That happens when cloudflared updates and restarts the tunnel the deploy came in through.
+4. `scripts/deploy.sh` builds the `extras` binary on the runner, backs up the databases and content, then ships the committed files and that binary, pulls and builds images, restarts only what changed, and waits until every container is healthy. On the host, this runs as its own systemd unit, `inovus-blogs-deploy`, so a dropped connection can't stop it halfway. That happens when cloudflared updates and restarts the tunnel the deploy came in through.
 5. Last, it checks that the site answers and prints the live Ghost version.
 
 If a deploy fails, GitHub emails you, and the run's log in the Actions tab shows the failed step and the host's output. A run that fails before or during the backup has changed nothing on the host. To undo a change, merge a pull request that reverts it; for Ghost updates, see Good to know.
@@ -133,7 +134,7 @@ If a deploy fails, GitHub emails you, and the run's log in the Actions tab shows
 
 ## Updates
 
-- [Renovate](https://github.com/apps/renovate) opens a pull request every Monday for each pinned version with a newer release: Ghost and the adapter in `ghost/Dockerfile`, and MySQL (8.4 releases only), cloudflared and rclone in `docker-compose.yml`, Go and its one library in `extras/go.mod`, and the actions in `.github/workflows/`. Weekly, because Ghost ships security fixes in ordinary releases and publishes the details about a week later. It runs as Mend's free Renovate app. Its Dependency Dashboard (issue #1) opens while updates are pending and closes itself once none are left; ticking an update there opens its pull request without waiting for Monday.
+- [Renovate](https://github.com/apps/renovate) opens a pull request every Monday for each pinned version with a newer release: Ghost and the adapter in `ghost/Dockerfile`, and MySQL (8.4 releases only), cloudflared and rclone in `docker-compose.yml`, Go and its libraries in `extras/go.mod`, and the actions in `.github/workflows/`. Weekly, because Ghost ships security fixes in ordinary releases and publishes the details about a week later. It runs as Mend's free Renovate app. Its Dependency Dashboard (issue #1) opens while updates are pending and closes itself once none are left; ticking an update there opens its pull request without waiting for Monday.
 - Nothing merges by itself. Merging a pull request deploys it; see [Deploys](#deploys).
 - The server's Debian packages update themselves: `bootstrap-host.sh` turns on daily security updates. Kernel updates need a reboot, which never happens on its own. Now and then, check for `/var/run/reboot-required`, and if it exists, run `sudo reboot`. The site is down for about a minute, and every container starts again by itself.
 - Docker itself comes from Docker's own package source, which the automatic updates skip. Every month or two, run `sudo apt update && sudo apt upgrade`. Docker's `live-restore` setting keeps the containers running through patch updates; a bigger version jump restarts them briefly.
@@ -142,7 +143,7 @@ If a deploy fails, GitHub emails you, and the run's log in the Actions tab shows
 ## Backups
 
 - **Schedule:** every night at 02:00 IST (20:30 UTC). If the server was off then, the backup runs at the next boot.
-- **Contents:** a gzipped `mysqldump` of the `ghost` database and an archive of themes, settings (routes, redirects) and data. Images aren't included, because they are already in R2.
+- **Contents:** one file a night, `inovus-blogs-<time>.tar`, with a gzipped `mysqldump` each of the `ghost` and `extras` databases, and an archive of themes, settings (routes, redirects) and data. Images aren't included, because they are already in R2.
 - **Location:** `inovus-blogs-backups/ghost/` in R2, with a copy in `dumps/` on the host.
 - **Retention:** 30 days (`BACKUP_KEEP_DAYS`). Old copies are deleted only after a successful upload, so if backups stop, the last good ones stay.
 - **Alerts:** the script pings a Better Stack heartbeat on success and `<URL>/fail` on any error. A missed night raises an incident too. Better Stack also checks the site itself and shows its uptime on [status.inovuslabs.org](https://status.inovuslabs.org).
@@ -171,7 +172,8 @@ If a deploy fails, GitHub emails you, and the run's log in the Actions tab shows
   - The webhook is in Ghost Admin → Settings → Integrations → Extras, with the event Site changed (rebuild), the target URL `http://extras.internal:8080/hooks/site-changed`, and `GHOST_WEBHOOK_SECRET` as its secret. It lives in the database, so a restore brings it back.
   - Purges wait 3 seconds to group the events from one edit, and are at least 15 seconds apart. Cloudflare's Free plan allows 5 a minute, shared by the whole account.
   - If a purge fails, the service logs it and retries for about 2 minutes. After that, pages are still at most 5 minutes stale.
-- **Push notifications.** `extras` can send browser notifications for new posts, through the browsers' own push services, which cost nothing and work over IPv6. It is off while `VAPID_PRIVATE_KEY` is empty; `cd extras && go run . -vapid-keys` makes a key. The key must never change: a new one silently cuts off every subscriber, and `.env` isn't backed up, so keep a copy elsewhere. Subscriptions are in `/data/push.json` on the `inovus-blogs-extras-data` volume, which `backup.sh` copies when it exists.
+- **Two databases, one MySQL.** `extras` keeps its data in its own `extras` database, with a user that can open nothing else. Ghost's user can open only `ghost`, and Ghost's updates change only that one. To change `MYSQL_EXTRAS_PASSWORD`, edit `.env`, then run `./scripts/extras-db.sh` and `docker compose up -d extras`.
+- **Push notifications.** `extras` can send browser notifications for new posts, through the browsers' own push services, which cost nothing and work over IPv6. It is off while `VAPID_PRIVATE_KEY` is empty, and with that set, a deploy stops before changing anything if `MYSQL_EXTRAS_PASSWORD` is missing; `cd extras && go run . -vapid-keys` makes a key. The key must never change: a new one silently cuts off every subscriber, and `.env` isn't backed up, so keep a copy elsewhere. Subscriptions are in the `extras` database.
 - **Document links.** When a public post is first published, `extras` adds its `<link rel="site.standard.document">` to the post's code injection (Post settings → Code injection → Post header), after anything already there. The link names the record the kiosk Worker creates for the post. Its key is made from the publish time and the path, the same way in both places (`extras/standardsite` and the Worker's `standard-site.ts`), so neither has to ask the other.
   - It is off while `GHOST_ADMIN_API_KEY` is empty. The key is the Admin API key of the Extras integration in Ghost Admin, and `extras` reaches Ghost inside the stack, at `http://ghost:2368`.
   - It runs on the Extras integration's Post published webhook: target URL `http://extras.internal:8080/hooks/post-published`, with `GHOST_WEBHOOK_SECRET` as its secret. Push notifications use the same webhook.
