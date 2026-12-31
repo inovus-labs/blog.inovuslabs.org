@@ -45,6 +45,11 @@ cd /opt/inovus-blogs
 log() { printf '[%s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 cnf_hash() { grep -v '^[[:space:]]*#' mysql/low-ram.cnf 2>/dev/null | sha256sum; }
 [ -f .env ] || { log "no .env here: set up the host first"; exit 1; }
+# Without it, push would go off and no one would notice.
+if grep -q '^VAPID_PRIVATE_KEY=.' .env && ! grep -qE "^MYSQL_EXTRAS_PASSWORD=[\"']?[A-Za-z0-9]+[\"']?\$" .env; then
+  log "nothing changed: .env needs a line MYSQL_EXTRAS_PASSWORD=<letters and digits>, from openssl rand -hex 24"
+  exit 1
+fi
 
 log "backing up"
 sudo systemctl start inovus-blogs-backup || { log "backup failed, nothing changed"; exit 1; }
@@ -81,10 +86,14 @@ fi
 log "starting containers"
 # Compose doesn't notice a changed bind-mounted file, so a MySQL config change needs a recreate.
 [ "$(cnf_hash)" = "$cnf_before" ] || docker compose --progress quiet up -d --no-deps --force-recreate mysql
+docker compose --progress quiet up -d --wait --wait-timeout 300 mysql
+./scripts/extras-db.sh
 docker compose --progress quiet up -d --wait --wait-timeout 300
 docker image prune -f >/dev/null
 echo "$rev" > .deploy-rev
 docker compose ps --format '{{.Service}}: {{.Status}}'
+# The Actions log is public, so the number of subscribers stays out of it.
+docker compose logs --no-log-prefix --tail 5 extras | sed 's/, subscriptions: .*//'
 REMOTE
 # The host half runs as its own systemd unit, so a dropped SSH connection can't stop it halfway.
 # A GitHub Actions deploy reaches SSH through the tunnel, which restarts when cloudflared updates.
