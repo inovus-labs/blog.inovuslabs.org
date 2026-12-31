@@ -188,6 +188,7 @@ func TestSubscribeRefuses(t *testing.T) {
 		"key not on the curve": keys(good.endpoint, b64.EncodeToString(append([]byte{4}, make([]byte, 64)...)), auth),
 		"short key":            keys(good.endpoint, p256dh[:20], auth),
 		"short auth":           keys(good.endpoint, p256dh, auth[:10]),
+		"long endpoint":        keys("https://fcm.googleapis.com/"+strings.Repeat("a", maxEndpoint), p256dh, auth),
 		"not JSON":             "endpoint=x",
 		"oversized":            keys("https://fcm.googleapis.com/"+strings.Repeat("a", maxBody), p256dh, auth),
 	}

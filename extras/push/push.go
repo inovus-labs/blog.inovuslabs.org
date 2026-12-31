@@ -23,9 +23,11 @@ import (
 const (
 	maxBody          = 4 << 10
 	maxSubscriptions = 5000
-	workers          = 8
-	postTTL          = 48 * time.Hour
-	welcomeTTL       = time.Hour
+	// Windows endpoints, the longest, may be this long.
+	maxEndpoint = 1024
+	workers     = 8
+	postTTL     = 48 * time.Hour
+	welcomeTTL  = time.Hour
 	// Older posts are backdated or imported.
 	maxAge = 24 * time.Hour
 	// Lets the cache purge finish first.
@@ -170,6 +172,9 @@ func (s *Service) unsubscribe(w http.ResponseWriter, r *http.Request) {
 
 // Errors name the host at most: anyone with the endpoint can send to that browser.
 func check(endpoint, p256dh, auth string) (Subscription, error) {
+	if len(endpoint) > maxEndpoint {
+		return Subscription{}, errors.New("the endpoint is too long")
+	}
 	u, err := url.Parse(endpoint)
 	if err != nil || u.Scheme != "https" || u.User != nil || (u.Port() != "" && u.Port() != "443") {
 		return Subscription{}, errors.New("the endpoint is not an https URL")
