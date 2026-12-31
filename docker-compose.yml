@@ -78,6 +78,11 @@ services:
       mail__options__auth__user: ${MAIL_USER:?}
       mail__options__auth__pass: ${MAIL_PASSWORD:?}
 
+      # Mailgun's API has no IPv6; the kiosk Worker passes requests on.
+      bulkEmail__mailgun__baseUrl: https://kiosk-cms.inovuslabs.org/v3
+      bulkEmail__mailgun__domain: blogs.inovuslabs.org
+      bulkEmail__mailgun__apiKey: ${MAILGUN_API_KEY:?}
+
       # Lets Cloudflare cache pages for anonymous visitors this long. extras clears them on every
       # change, so a page can be this stale only if a purge fails. Member and staff pages stay private.
       caching__frontend__maxAge: "300"
