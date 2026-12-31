@@ -118,10 +118,10 @@ The host has no inbound ports except SSH from one fixed IPv6 address. Everything
 
 ## Deploys
 
-Every merge to `master` goes live by itself, usually within a minute:
+Every merge to `master` goes live by itself, usually within a few minutes:
 
 1. A change reaches `master` only through a pull request, and only one account can merge it.
-2. The merge starts the Deploy workflow (`.github/workflows/deploy.yml`). Merges that change only `README.md` or `renovate.json` don't deploy. Deploys run one at a time, in order.
+2. The merge starts the Deploy workflow (`.github/workflows/deploy.yml`). Merges that change only `README.md` or `renovate.json` don't deploy. Deploys run one at a time, in order. The workflow first tests `extras` with a throwaway MySQL and a stand-in for the push services, so no reader gets a notification from it. If a test fails, nothing is deployed.
 3. The workflow reaches the host's SSH through the Cloudflare Tunnel, at `blog-ssh.inovuslabs.org`. GitHub's runners have no IPv6, and the host's firewall lets in only one address, so this is the only way in. Cloudflare Access in front of that address lets in only the workflow's service token, and the host accepts the deploy key only through the tunnel.
 4. `scripts/deploy.sh` builds the `extras` binary on the runner, backs up the databases and content, then ships the committed files and that binary, pulls and builds images, restarts only what changed, and waits until every container is healthy. On the host, this runs as its own systemd unit, `inovus-blogs-deploy`, so a dropped connection can't stop it halfway. That happens when cloudflared updates and restarts the tunnel the deploy came in through.
 5. Last, it checks that the site answers and prints the live Ghost version.

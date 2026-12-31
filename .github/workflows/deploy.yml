@@ -15,7 +15,38 @@ permissions:
   contents: read
 
 jobs:
+  # A job of its own, so the tests never see production's secrets.
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      mysql:
+        image: mysql:8.4.13
+        env:
+          MYSQL_ROOT_PASSWORD: test
+          MYSQL_DATABASE: extras_test
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -ptest --silent"
+          --health-interval 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: extras/go.mod
+          cache-dependency-path: extras/go.sum
+      - name: Test extras
+        working-directory: extras
+        env:
+          # Without it, the tests that need MySQL are skipped.
+          EXTRAS_TEST_MYSQL: root:test@tcp(127.0.0.1:3306)/extras_test
+        run: go vet ./... && go test -race -count=1 ./...
+
   deploy:
+    needs: test
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 30
