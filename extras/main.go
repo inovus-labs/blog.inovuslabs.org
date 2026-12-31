@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"crypto/hmac"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
 	// The image has no CA certificates of its own.
 	_ "golang.org/x/crypto/x509roots/fallback"
 
@@ -30,8 +32,8 @@ const (
 	// The only port the tunnel reaches, so the webhooks stay internal.
 	publicPort = "8081"
 	maxBody    = 5 << 20
-	// /data/push.json in the image, extras/data/push.json under go run.
-	pushFile = "data/push.json"
+	// Where subscriptions were kept before the database; imported once, then renamed.
+	oldPushFile = "data/push.json"
 )
 
 func main() {
@@ -64,9 +66,12 @@ func main() {
 	var pusher *push.Service
 	if key := os.Getenv("VAPID_PRIVATE_KEY"); key == "" {
 		log.Print("push is off: VAPID_PRIVATE_KEY is not set")
-	} else if pusher, err = push.New(key, ghostURL, pushFile); err != nil {
+	} else if db, err := openDatabase(); err != nil {
+		log.Printf("push is off: %v", err)
+	} else if pusher, err = push.New(key, ghostURL, db); err != nil {
 		log.Printf("push is off: %v", err)
 	} else {
+		go pusher.Prepare(oldPushFile)
 		public := &http.Server{Addr: ":" + publicPort, Handler: pusher.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 10 * time.Second}
 		go func() { log.Fatal(public.ListenAndServe()) }()
 		log.Printf("push is on, for pages on port %s", publicPort)
@@ -109,6 +114,28 @@ func routes(secret []byte, purge func(), pusher *push.Service, documents *standa
 		}
 	}))
 	return mux
+}
+
+// openDatabase doesn't connect yet, so extras starts and purges the cache even while MySQL is down.
+func openDatabase() (*sql.DB, error) {
+	password := os.Getenv("MYSQL_EXTRAS_PASSWORD")
+	if password == "" {
+		return nil, errors.New("MYSQL_EXTRAS_PASSWORD is not set")
+	}
+	cfg := mysql.NewConfig()
+	cfg.User, cfg.Passwd, cfg.DBName = "extras", password, "extras"
+	cfg.Net, cfg.Addr = "tcp", cmp.Or(os.Getenv("MYSQL_ADDR"), "mysql:3306")
+	cfg.Timeout, cfg.ReadTimeout, cfg.WriteTimeout = 5*time.Second, 5*time.Second, 5*time.Second
+	cfg.InterpolateParams = true
+	connector, err := mysql.NewConnector(cfg)
+	if err != nil {
+		return nil, err
+	}
+	db := sql.OpenDB(connector)
+	// MySQL allows 40 connections in all, and Ghost needs most of them.
+	db.SetMaxOpenConns(3)
+	db.SetConnMaxLifetime(3 * time.Minute)
+	return db, nil
 }
 
 func documentWriter() (*standardsite.Writer, error) {

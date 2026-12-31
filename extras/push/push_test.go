@@ -13,7 +13,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -96,11 +95,11 @@ func newTestService(t testing.TB, maxSubs int) (*Service, *fakePushService) {
 		t.Fatal(err)
 	}
 	u, _ := url.Parse(site)
-	s, err := New(private, u, filepath.Join(t.TempDir(), "push.json"))
+	s, err := New(private, u, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.store.max = maxSubs
+	s.store = &memStore{max: maxSubs}
 	roots := x509.NewCertPool()
 	roots.AddCert(server.Certificate())
 	s.client.Transport = &http.Transport{
@@ -203,7 +202,7 @@ func TestSubscribeRefuses(t *testing.T) {
 	if rec := call(s, "POST", "/push/subscribe", "https://elsewhere.example", good.json("", true)); rec.Code != http.StatusForbidden {
 		t.Errorf("another origin: got %d, want 403", rec.Code)
 	}
-	if n := len(s.store.all()); n != 0 || fake.count() != 0 {
+	if n := len(stored(t, s.store)); n != 0 || fake.count() != 0 {
 		t.Errorf("saved %d, sent %d", n, fake.count())
 	}
 }
@@ -235,17 +234,17 @@ func TestSubscribe(t *testing.T) {
 	if rec := call(s, "POST", "/push/subscribe", origin, edge.json(a.endpoint, false)); rec.Code != http.StatusCreated || fake.count() != 1 {
 		t.Errorf("replacing: got %d and %d messages, want 201 and 1", rec.Code, fake.count())
 	}
-	if got := endpoints(s.store.all()); len(got) != 1 || got[0] != edge.endpoint {
+	if got := endpoints(stored(t, s.store)); len(got) != 1 || got[0] != edge.endpoint {
 		t.Errorf("subscriptions %v, want only the replacement", got)
 	}
 
-	s.store.remove(edge.endpoint)
+	s.store.remove(t.Context(), edge.endpoint)
 	if rec := call(s, "POST", "/push/subscribe", origin, edge.json("", false)); rec.Code != http.StatusCreated || fake.count() != 1 {
 		t.Errorf("re-send into an empty store: got %d and %d messages, want 201 and 1", rec.Code, fake.count())
 	}
 
-	if rec := call(s, "POST", "/push/unsubscribe", origin, `{"endpoint":"`+edge.endpoint+`"}`); rec.Code != http.StatusNoContent || len(s.store.all()) != 0 {
-		t.Errorf("unsubscribe: got %d, left %d", rec.Code, len(s.store.all()))
+	if rec := call(s, "POST", "/push/unsubscribe", origin, `{"endpoint":"`+edge.endpoint+`"}`); rec.Code != http.StatusNoContent || len(stored(t, s.store)) != 0 {
+		t.Errorf("unsubscribe: got %d, left %d", rec.Code, len(stored(t, s.store)))
 	}
 	if rec := call(s, "POST", "/push/unsubscribe", "https://elsewhere.example", `{"endpoint":"x"}`); rec.Code != http.StatusForbidden {
 		t.Errorf("unsubscribe from another origin: got %d, want 403", rec.Code)
@@ -259,7 +258,7 @@ func TestSubscribeLimitAndExpiredWelcome(t *testing.T) {
 	if rec := call(s, "POST", "/push/subscribe", origin, gone.json("", true)); rec.Code != http.StatusCreated {
 		t.Fatalf("got %d, want 201", rec.Code)
 	}
-	if n := len(s.store.all()); n != 0 {
+	if n := len(stored(t, s.store)); n != 0 {
 		t.Fatalf("a subscription whose welcome got 410 was kept")
 	}
 	a := newBrowser(t, "https://web.push.apple.com/a")
@@ -314,8 +313,8 @@ func TestPublished(t *testing.T) {
 	s, fake := newTestService(t, 10)
 	a := newBrowser(t, "https://fcm.googleapis.com/fcm/send/a")
 	b := newBrowser(t, "https://updates.push.services.mozilla.com/wpush/v2/b")
-	s.store.add(a.subscription(), "")
-	s.store.add(b.subscription(), "")
+	s.store.add(t.Context(), a.subscription(), "")
+	s.store.add(t.Context(), b.subscription(), "")
 
 	s.Published(webhook(t, func(map[string]any) {}))
 	if fake.count() != 0 {
@@ -377,9 +376,9 @@ func TestBroadcastOutcomes(t *testing.T) {
 	fake.statuses["/bad"] = []int{http.StatusForbidden}
 	fake.statuses["/moved"] = []int{http.StatusMovedPermanently}
 	for _, path := range []string{"/ok", "/gone", "/flaky", "/down", "/bad", "/moved"} {
-		s.store.add(newBrowser(t, "https://fcm.googleapis.com"+path).subscription(), "")
+		s.store.add(t.Context(), newBrowser(t, "https://fcm.googleapis.com"+path).subscription(), "")
 	}
-	s.broadcast("p1", message{Title: "t", URL: site, Tag: "p1"})
+	s.broadcast("p1", message{Title: "t", URL: site, Tag: "p1"}, stored(t, s.store))
 
 	want := map[string]int{"/ok": 1, "/gone": 1, "/flaky": 2, "/down": 3, "/bad": 1, "/moved": 1, "/elsewhere": 0}
 	for path, n := range want {
@@ -387,7 +386,7 @@ func TestBroadcastOutcomes(t *testing.T) {
 			t.Errorf("%s: %d requests, want %d", path, got, n)
 		}
 	}
-	kept := strings.Join(endpoints(s.store.all()), " ")
+	kept := strings.Join(endpoints(stored(t, s.store)), " ")
 	if strings.Contains(kept, "/gone") || !strings.Contains(kept, "/down") || !strings.Contains(kept, "/bad") {
 		t.Errorf("kept %s", kept)
 	}

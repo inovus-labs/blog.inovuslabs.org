@@ -1,14 +1,13 @@
 package push
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -85,7 +84,7 @@ func TestHandlerMethods(t *testing.T) {
 func TestPayloadAlwaysFits(t *testing.T) {
 	s, fake := newTestService(t, 10)
 	br := newBrowser(t, "https://fcm.googleapis.com/fcm/send/a")
-	s.store.add(br.subscription(), "")
+	s.store.add(t.Context(), br.subscription(), "")
 	s.Published(webhook(t, func(p map[string]any) {
 		withoutNoPush(p)
 		p["title"] = strings.Repeat("<&>", 400)
@@ -106,7 +105,7 @@ func TestPayloadAlwaysFits(t *testing.T) {
 func TestPublishedEdgeCases(t *testing.T) {
 	s, fake := newTestService(t, 10)
 	br := newBrowser(t, "https://fcm.googleapis.com/fcm/send/a")
-	s.store.add(br.subscription(), "")
+	s.store.add(t.Context(), br.subscription(), "")
 	now := s.now()
 	send := func(name string, change func(map[string]any)) *message {
 		t.Helper()
@@ -162,7 +161,7 @@ func TestPublishedEdgeCases(t *testing.T) {
 func TestTopicHeader(t *testing.T) {
 	s, fake := newTestService(t, 10)
 	br := newBrowser(t, "https://fcm.googleapis.com/fcm/send/a")
-	s.store.add(br.subscription(), "")
+	s.store.add(t.Context(), br.subscription(), "")
 	for id, want := range map[string]string{
 		"6b2e13c1bc85e900011e713d": "6b2e13c1bc85e900011e713d",
 		strings.Repeat("a", 33):    "",
@@ -171,7 +170,7 @@ func TestTopicHeader(t *testing.T) {
 		strings.Repeat("b", 32):    strings.Repeat("b", 32),
 		"with/slash":               "",
 	} {
-		s.broadcast(id, message{Title: "t", URL: site, Tag: id})
+		s.broadcast(id, message{Title: "t", URL: site, Tag: id}, stored(t, s.store))
 		reqs := fake.to("/fcm/send/a")
 		if got := reqs[len(reqs)-1].header.Get("Topic"); got != want {
 			t.Errorf("id %q: Topic %q, want %q", id, got, want)
@@ -186,7 +185,7 @@ func TestWelcomeFailures(t *testing.T) {
 	if rec := call(s, "POST", "/push/subscribe", origin, bad.json("", true)); rec.Code != http.StatusCreated {
 		t.Fatalf("got %d", rec.Code)
 	}
-	if len(s.store.all()) != 1 {
+	if len(stored(t, s.store)) != 1 {
 		t.Error("a subscription whose welcome got 403 was dropped; 403 means our key, not the reader")
 	}
 }
@@ -221,20 +220,20 @@ func TestRefusalReason(t *testing.T) {
 
 func TestBroadcastEdgeCases(t *testing.T) {
 	s, fake := newTestService(t, 100)
-	s.broadcast("none", message{Title: "t", URL: site, Tag: "none"})
+	s.broadcast("none", message{Title: "t", URL: site, Tag: "none"}, stored(t, s.store))
 	if fake.count() != 0 {
 		t.Error("sent with no subscribers")
 	}
 
-	s.store.add(Subscription{Endpoint: "https://fcm.googleapis.com/broken", P256dh: "!!", Auth: "??"}, "")
-	s.store.add(Subscription{Endpoint: "https://fcm.googleapis.com/badkey", P256dh: b64.EncodeToString(make([]byte, 65)), Auth: b64.EncodeToString(make([]byte, 16))}, "")
+	s.store.add(t.Context(), Subscription{Endpoint: "https://fcm.googleapis.com/broken", P256dh: "!!", Auth: "??"}, "")
+	s.store.add(t.Context(), Subscription{Endpoint: "https://fcm.googleapis.com/badkey", P256dh: b64.EncodeToString(make([]byte, 65)), Auth: b64.EncodeToString(make([]byte, 16))}, "")
 	ok := newBrowser(t, "https://fcm.googleapis.com/ok")
-	s.store.add(ok.subscription(), "")
-	s.broadcast("p", message{Title: "t", URL: site, Tag: "p"})
+	s.store.add(t.Context(), ok.subscription(), "")
+	s.broadcast("p", message{Title: "t", URL: site, Tag: "p"}, stored(t, s.store))
 	if len(fake.to("/ok")) != 1 || len(fake.to("/broken")) != 0 || len(fake.to("/badkey")) != 0 {
 		t.Errorf("requests: ok %d, broken %d, badkey %d", len(fake.to("/ok")), len(fake.to("/broken")), len(fake.to("/badkey")))
 	}
-	if len(s.store.all()) != 3 {
+	if len(stored(t, s.store)) != 3 {
 		t.Error("unreadable subscriptions were dropped without being reported gone")
 	}
 }
@@ -252,9 +251,9 @@ func TestBroadcastConcurrency(t *testing.T) {
 	})
 	fake.setFront(slow)
 	for i := range 40 {
-		s.store.add(newBrowser(t, fmt.Sprintf("https://fcm.googleapis.com/c/%d", i)).subscription(), "")
+		s.store.add(t.Context(), newBrowser(t, fmt.Sprintf("https://fcm.googleapis.com/c/%d", i)).subscription(), "")
 	}
-	s.broadcast("p", message{Title: "t", URL: site, Tag: "p"})
+	s.broadcast("p", message{Title: "t", URL: site, Tag: "p"}, stored(t, s.store))
 	if fake.count() != 40 || peak.Load() > workers || peak.Load() < 2 {
 		t.Errorf("sent %d, peak %d in flight (limit %d)", fake.count(), peak.Load(), workers)
 	}
@@ -277,124 +276,85 @@ func TestBroadcastTimeoutsAndRetryAfter(t *testing.T) {
 		}
 		fake.ServeHTTP(w, r)
 	}))
-	s.store.add(newBrowser(t, "https://fcm.googleapis.com/slow").subscription(), "")
-	s.store.add(newBrowser(t, "https://fcm.googleapis.com/busy").subscription(), "")
+	s.store.add(t.Context(), newBrowser(t, "https://fcm.googleapis.com/slow").subscription(), "")
+	s.store.add(t.Context(), newBrowser(t, "https://fcm.googleapis.com/busy").subscription(), "")
 	start := time.Now()
-	s.broadcast("p", message{Title: "t", URL: site, Tag: "p"})
+	s.broadcast("p", message{Title: "t", URL: site, Tag: "p"}, stored(t, s.store))
 	if took := time.Since(start); took < time.Second {
 		t.Errorf("Retry-After: 1 not honoured, took %v", took)
 	}
 	if calls.Load() != 2 || len(fake.to("/busy")) != 1 {
 		t.Errorf("busy: %d calls, %d delivered", calls.Load(), len(fake.to("/busy")))
 	}
-	if len(s.store.all()) != 2 {
+	if len(stored(t, s.store)) != 2 {
 		t.Error("a subscription that timed out was dropped")
 	}
 }
 
-func TestStoreWriteFailure(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root ignores file permissions")
-	}
-	dir := t.TempDir()
+func TestDatabaseDown(t *testing.T) {
 	s, fake := newTestService(t, 10)
-	st, _ := openStore(filepath.Join(dir, "push.json"), 10)
-	s.store = st
+	st := s.store.(*memStore)
 	br := newBrowser(t, "https://fcm.googleapis.com/fcm/send/a")
-	st.add(br.subscription(), "")
-	os.Chmod(dir, 0o500)
-	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	st.add(t.Context(), br.subscription(), "")
+	st.fail(errNotReady)
 
 	other := newBrowser(t, "https://fcm.googleapis.com/fcm/send/b")
 	if rec := call(s, "POST", "/push/subscribe", origin, other.json("", true)); rec.Code != http.StatusInternalServerError {
-		t.Errorf("subscribe with a read-only store: got %d, want 500", rec.Code)
+		t.Errorf("subscribe: got %d, want 500", rec.Code)
 	}
 	if rec := call(s, "POST", "/push/unsubscribe", origin, `{"endpoint":"`+br.endpoint+`"}`); rec.Code != http.StatusInternalServerError {
-		t.Errorf("unsubscribe with a read-only store: got %d, want 500", rec.Code)
+		t.Errorf("unsubscribe: got %d, want 500", rec.Code)
 	}
-	if got := endpoints(st.all()); len(got) != 1 || got[0] != br.endpoint {
-		t.Errorf("a failed write changed the store: %v", got)
+	if rec := call(s, "GET", "/push/key", "", ""); rec.Code != http.StatusOK {
+		t.Errorf("key: got %d, want 200", rec.Code)
 	}
 	s.Published(webhook(t, withoutNoPush))
 	if fake.count() != 0 {
 		t.Error("sent a post that could not be recorded, so it could be sent twice")
 	}
-	os.Chmod(dir, 0o700)
-	if first, err := st.markSent("6b2e13c1bc85e900011e713d"); !first || err != nil {
-		t.Errorf("the failed post was recorded anyway: %v %v", first, err)
+
+	// Back within the retries.
+	s.retryDelays = []time.Duration{200 * time.Millisecond}
+	time.AfterFunc(50*time.Millisecond, func() { st.fail(nil) })
+	s.Published(webhook(t, withoutNoPush))
+	if fake.count() != 1 {
+		t.Errorf("%d messages once the database was back, want 1", fake.count())
 	}
 }
 
-func TestOpenStoreEdgeCases(t *testing.T) {
-	dir := t.TempDir()
-	missing := filepath.Join(dir, "no-such-dir", "push.json")
-	st, err := openStore(missing, 10)
-	if err != nil {
-		t.Fatalf("a missing file is a new store: %v", err)
-	}
-	if _, err := st.add(Subscription{Endpoint: "e"}, ""); err == nil {
-		t.Error("saved into a directory that doesn't exist")
-	}
-	empty := filepath.Join(dir, "empty.json")
-	os.WriteFile(empty, nil, 0o600)
-	if _, err := openStore(empty, 10); err == nil {
-		t.Error("an empty file was taken for an empty store, and would be overwritten")
-	}
-	null := filepath.Join(dir, "null.json")
-	os.WriteFile(null, []byte(`{"subscriptions":null,"sent":null}`), 0o600)
-	if st, err := openStore(null, 10); err != nil || len(st.all()) != 0 {
-		t.Errorf("nulls: %v", err)
-	}
-	if os.Geteuid() != 0 {
-		locked := filepath.Join(dir, "locked.json")
-		os.WriteFile(locked, []byte(`{}`), 0o000)
-		if _, err := openStore(locked, 10); err == nil {
-			t.Error("an unreadable file was ignored")
-		}
-	}
-	stale := filepath.Join(dir, "stale.json")
-	os.WriteFile(stale+".tmp", []byte("half a file"), 0o600)
-	st, _ = openStore(stale, 10)
-	if _, err := st.add(Subscription{Endpoint: "e"}, ""); err != nil {
-		t.Errorf("a leftover temporary file blocked saving: %v", err)
-	}
-	if b, _ := os.ReadFile(stale); !json.Valid(b) {
-		t.Errorf("saved %q", b)
-	}
-	if info, _ := os.Stat(stale); info.Mode().Perm() != 0o600 {
-		t.Errorf("file mode %v, want 0600", info.Mode().Perm())
-	}
+// lostReply records the post, but its first answer never arrives.
+type lostReply struct {
+	store
+	lost bool
 }
 
-func TestStoreConcurrentUse(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "push.json")
-	st, _ := openStore(path, 1000)
-	var wg sync.WaitGroup
-	for i := range 20 {
-		wg.Go(func() {
-			e := fmt.Sprintf("https://fcm.googleapis.com/%d", i)
-			st.add(Subscription{Endpoint: e}, "")
-			st.markSent(fmt.Sprint("post", i%5))
-			if i%2 == 0 {
-				st.remove(e)
-			}
-			st.all()
-		})
+func (l *lostReply) markSent(ctx context.Context, id string, claim []byte) (bool, error) {
+	first, err := l.store.markSent(ctx, id, claim)
+	if !l.lost {
+		l.lost = true
+		return false, errors.New("i/o timeout")
 	}
-	wg.Wait()
-	reopened, err := openStore(path, 1000)
-	if err != nil {
-		t.Fatal(err)
+	return first, err
+}
+
+func TestLostReply(t *testing.T) {
+	s, fake := newTestService(t, 10)
+	s.store = &lostReply{store: s.store}
+	s.store.add(t.Context(), newBrowser(t, "https://fcm.googleapis.com/fcm/send/a").subscription(), "")
+	s.Published(webhook(t, withoutNoPush))
+	if fake.count() != 1 {
+		t.Errorf("%d messages after a lost reply, want 1", fake.count())
 	}
-	if len(reopened.all()) != 10 || len(reopened.data.Sent) != 5 {
-		t.Errorf("after concurrent use: %d subscriptions, %d sent, want 10 and 5", len(reopened.all()), len(reopened.data.Sent))
+	s.Published(webhook(t, withoutNoPush))
+	if fake.count() != 1 {
+		t.Errorf("%d messages after a repeated webhook, want 1", fake.count())
 	}
 }
 
 func TestSubscribeDuringBroadcast(t *testing.T) {
 	s, fake := newTestService(t, 100)
 	fake.statuses["/gone"] = []int{http.StatusGone}
-	s.store.add(newBrowser(t, "https://fcm.googleapis.com/gone").subscription(), "")
+	s.store.add(t.Context(), newBrowser(t, "https://fcm.googleapis.com/gone").subscription(), "")
 	started := make(chan struct{})
 	fake.setFront(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/gone" {
@@ -404,12 +364,13 @@ func TestSubscribeDuringBroadcast(t *testing.T) {
 		fake.ServeHTTP(w, r)
 	}))
 	done := make(chan struct{})
-	go func() { s.broadcast("p", message{Title: "t", URL: site, Tag: "p"}); close(done) }()
+	before := stored(t, s.store)
+	go func() { s.broadcast("p", message{Title: "t", URL: site, Tag: "p"}, before); close(done) }()
 	<-started
 	late := newBrowser(t, "https://fcm.googleapis.com/late")
 	call(s, "POST", "/push/subscribe", origin, late.json("", false))
 	<-done
-	if got := endpoints(s.store.all()); len(got) != 1 || got[0] != late.endpoint {
+	if got := endpoints(stored(t, s.store)); len(got) != 1 || got[0] != late.endpoint {
 		t.Errorf("after the broadcast: %v, want only the late subscription", got)
 	}
 }

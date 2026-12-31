@@ -3,7 +3,10 @@ package push
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdh"
+	"crypto/rand"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,13 +34,14 @@ const (
 	// Older posts are backdated or imported.
 	maxAge = 24 * time.Hour
 	// Lets the cache purge finish first.
-	sendDelay = 30 * time.Second
-	noPushTag = "hash-no-push"
+	sendDelay    = 30 * time.Second
+	prepareDelay = 5 * time.Second
+	noPushTag    = "hash-no-push"
 )
 
 type Service struct {
 	vapid       *vapid
-	store       *store
+	store       store
 	site        string
 	origin      string
 	client      *http.Client
@@ -46,14 +50,14 @@ type Service struct {
 	later       func(time.Duration, func())
 }
 
-func New(privateKey string, site *url.URL, path string) (*Service, error) {
+func New(privateKey string, site *url.URL, db *sql.DB) (*Service, error) {
 	// Push services want an https: subject, even for a local http:// Ghost.
 	subject := "https://" + site.Host
 	v, err := newVAPID(privateKey, subject)
 	if err != nil {
 		return nil, err
 	}
-	st, err := openStore(path, maxSubscriptions)
+	store, err := newStore(db, maxSubscriptions)
 	if err != nil {
 		return nil, err
 	}
@@ -61,7 +65,7 @@ func New(privateKey string, site *url.URL, path string) (*Service, error) {
 	transport.MaxIdleConnsPerHost = workers
 	return &Service{
 		vapid:  v,
-		store:  st,
+		store:  store,
 		site:   site.String(),
 		origin: site.Scheme + "://" + site.Host,
 		client: &http.Client{
@@ -75,6 +79,29 @@ func New(privateKey string, site *url.URL, path string) (*Service, error) {
 		now:         time.Now,
 		later:       func(d time.Duration, f func()) { time.AfterFunc(d, f) },
 	}, nil
+}
+
+// Prepare sets up the tables and moves in oldFile, if there is one. It keeps trying until MySQL answers,
+// because after a reboot extras can start first.
+func (s *Service) Prepare(oldFile string) {
+	var last string
+	for {
+		err := s.store.prepare(oldFile)
+		if err == nil {
+			break
+		}
+		if err.Error() != last {
+			last = err.Error()
+			log.Printf("push: waiting for the database: %v", err)
+		}
+		time.Sleep(prepareDelay)
+	}
+	subs, err := s.store.all(context.Background())
+	if err != nil {
+		log.Printf("push: could not count the subscriptions: %v", err)
+		return
+	}
+	log.Printf("push: the database is ready, subscriptions: %d", len(subs))
 }
 
 func (s *Service) Handler() http.Handler {
@@ -132,7 +159,7 @@ func (s *Service) subscribe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sub.Added = s.now().UTC()
-	added, err := s.store.add(sub, body.Replaces)
+	added, err := s.store.add(r.Context(), sub, body.Replaces)
 	switch {
 	case errors.Is(err, errFull):
 		log.Printf("push: refused a subscription: %v", err)
@@ -162,7 +189,7 @@ func (s *Service) unsubscribe(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	if err := s.store.remove(body.Endpoint); err != nil {
+	if err := s.store.remove(r.Context(), body.Endpoint); err != nil {
 		log.Printf("push: could not remove a subscription: %v", err)
 		w.WriteHeader(http.StatusInternalServerError)
 		return
@@ -241,7 +268,7 @@ func (s *Service) welcome(sub Subscription) {
 	switch res := s.send(sub, payload, welcomeTTL, ""); res.outcome {
 	case delivered:
 	case expired:
-		if err := s.store.remove(sub.Endpoint); err != nil {
+		if err := s.store.remove(context.Background(), sub.Endpoint); err != nil {
 			log.Printf("push: could not remove a subscription: %v", err)
 		}
 	default:
@@ -281,19 +308,42 @@ func (s *Service) Published(body []byte) {
 		log.Printf("post %s: not sent, %s", p.ID, reason)
 		return
 	}
-	// Before sending, so a republish or a repeated webhook never sends it again.
-	first, err := s.store.markSent(p.ID)
-	if err != nil {
-		log.Printf("post %s: not sent, could not record it: %v", p.ID, err)
-		return
-	}
-	if !first {
-		log.Printf("post %s: not sent, it already was", p.ID)
-		return
-	}
 	msg := postMessage(p)
 	log.Printf("post %s: sending in %s", p.ID, sendDelay)
-	s.later(sendDelay, func() { s.broadcast(p.ID, msg) })
+	// The database waits until then too: Ghost gives up on a webhook after 2 seconds.
+	s.later(sendDelay, func() { s.deliver(p.ID, msg) })
+}
+
+func (s *Service) deliver(id string, msg message) {
+	claim := make([]byte, claimSize)
+	rand.Read(claim)
+	subs, first, err := s.claim(id, claim)
+	for _, delay := range s.retryDelays {
+		if err == nil {
+			break
+		}
+		log.Printf("post %s: trying again in %s: %v", id, delay, err)
+		time.Sleep(delay)
+		subs, first, err = s.claim(id, claim)
+	}
+	switch {
+	case err != nil:
+		log.Printf("post %s: not sent, could not record it: %v", id, err)
+	case !first:
+		log.Printf("post %s: not sent, it already was", id)
+	default:
+		s.broadcast(id, msg, subs)
+	}
+}
+
+// claim records the post before anything is sent, so a republish or a repeated webhook never sends it again.
+// With the same claim it can be tried again, as MySQL may have recorded the post and only its answer got lost.
+func (s *Service) claim(id string, claim []byte) (subs []Subscription, first bool, err error) {
+	if subs, err = s.store.all(context.Background()); err != nil {
+		return nil, false, err
+	}
+	first, err = s.store.markSent(context.Background(), id, claim)
+	return subs, first, err
 }
 
 func postMessage(p post) message {
@@ -370,13 +420,12 @@ type result struct {
 	retryAfter time.Duration
 }
 
-func (s *Service) broadcast(id string, msg message) {
+func (s *Service) broadcast(id string, msg message, pending []Subscription) {
 	payload, err := encode(msg)
 	if err != nil {
 		log.Printf("post %s: not sent: %v", id, err)
 		return
 	}
-	pending := s.store.all()
 	var sent, failures int
 	var gone []string
 	problems := map[string]int{}
@@ -404,7 +453,7 @@ func (s *Service) broadcast(id string, msg message) {
 		time.Sleep(max(s.retryDelays[attempt], min(wait, 15*time.Minute)))
 		pending = retry
 	}
-	if err := s.store.remove(gone...); err != nil {
+	if err := s.store.remove(context.Background(), gone...); err != nil {
 		log.Printf("push: could not remove expired subscriptions: %v", err)
 	}
 	line := fmt.Sprintf("post %s: sent %d, removed %d, failed %d", id, sent, len(gone), failures)
