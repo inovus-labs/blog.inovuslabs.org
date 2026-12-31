@@ -1,16 +1,17 @@
 package main
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -123,18 +124,24 @@ func TestRoutes(t *testing.T) {
 
 	private, _, _ := push.NewKey()
 	site, _ := url.Parse("https://blog.example.org")
-	file := filepath.Join(t.TempDir(), "push.json")
-	pusher, err := push.New(private, site, file)
+	t.Setenv("MYSQL_EXTRAS_PASSWORD", "x")
+	db, err := openDatabase()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pusher, err := push.New(private, site, db)
 	if err != nil {
 		t.Fatal(err)
 	}
 	on := routes(secret, func() { purges++ }, pusher, nil)
-	sent := func() string { b, _ := os.ReadFile(file); return string(b) }
-	if code := call(on, "POST", "/hooks/post-published", string(edited)); code != http.StatusAccepted || sent() != "" {
-		t.Errorf("another event was handled: %d %q", code, sent())
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	defer log.SetOutput(os.Stderr)
+	if code := call(on, "POST", "/hooks/post-published", string(edited)); code != http.StatusAccepted || strings.Contains(logged.String(), "sending") {
+		t.Errorf("another event was handled: %d %s", code, &logged)
 	}
-	if code := call(on, "POST", "/hooks/post-published", string(published)); code != http.StatusAccepted || !strings.Contains(sent(), "6b2e13c1bc85e900011e713d") {
-		t.Errorf("post.published was not handled: %d %q", code, sent())
+	if code := call(on, "POST", "/hooks/post-published", string(published)); code != http.StatusAccepted || !strings.Contains(logged.String(), "post 6b2e13c1bc85e900011e713d: sending") {
+		t.Errorf("post.published was not handled: %d %s", code, &logged)
 	}
 	if purges != 1 {
 		t.Errorf("post-published purged the cache")

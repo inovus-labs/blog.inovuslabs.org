@@ -126,8 +126,9 @@ services:
       GHOST_WEBHOOK_SECRET: ${GHOST_WEBHOOK_SECRET:?}
       CLOUDFLARE_ZONE_ID: ${CLOUDFLARE_ZONE_ID:?}
       CLOUDFLARE_PURGE_TOKEN: ${CLOUDFLARE_PURGE_TOKEN:?}
-      # Empty turns push off.
+      # Either one empty turns push off.
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      MYSQL_EXTRAS_PASSWORD: ${MYSQL_EXTRAS_PASSWORD:-}
       # Empty turns document links off.
       GHOST_ADMIN_API_KEY: ${GHOST_ADMIN_API_KEY:-}
       GHOST_INTERNAL_URL: http://ghost:2368

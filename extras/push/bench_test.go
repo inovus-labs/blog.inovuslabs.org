@@ -4,15 +4,17 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
-	"runtime"
 	"testing"
 	"time"
 )
 
-func fill(b testing.TB, s *store, n int) {
+func fill(b testing.TB, s store, n int) {
 	for i := range n {
-		br := newBrowser(b, fmt.Sprintf("https://fcm.googleapis.com/fcm/send/%0152d", i))
-		s.data.Subscriptions = append(s.data.Subscriptions, br.subscription())
+		sub := newBrowser(b, fmt.Sprintf("https://fcm.googleapis.com/fcm/send/%0152d", i)).subscription()
+		sub.Added = time.Now()
+		if _, err := s.add(b.Context(), sub, ""); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -33,36 +35,35 @@ func BenchmarkSendCrypto(b *testing.B) {
 	}
 }
 
-func BenchmarkStoreSaveAt5000(b *testing.B) {
-	s, _ := openStore(filepath.Join(b.TempDir(), "push.json"), maxSubscriptions)
+func BenchmarkMySQLAt5000(b *testing.B) {
+	s := testStore(b, testDatabase(b), maxSubscriptions)
+	if err := s.prepare(filepath.Join(b.TempDir(), "push.json")); err != nil {
+		b.Fatal(err)
+	}
 	fill(b, s, maxSubscriptions-1)
 	extra := newBrowser(b, "https://fcm.googleapis.com/fcm/send/extra").subscription()
-	for b.Loop() {
-		s.add(extra, "")
-		s.remove(extra.Endpoint)
-	}
-	b.ReportMetric(float64(b.Elapsed().Microseconds())/float64(b.N)/2, "µs/save")
-}
-
-func BenchmarkStoreMemoryAt5000(b *testing.B) {
-	for b.Loop() {
-		runtime.GC()
-		var before, after runtime.MemStats
-		runtime.ReadMemStats(&before)
-		s, _ := openStore(filepath.Join(b.TempDir(), "push.json"), maxSubscriptions)
-		fill(b, s, maxSubscriptions)
-		runtime.GC()
-		runtime.ReadMemStats(&after)
-		b.ReportMetric(float64(after.HeapAlloc-before.HeapAlloc)/(1<<20), "MiB")
-		runtime.KeepAlive(s)
-	}
+	extra.Added = time.Now()
+	b.Run("add and remove", func(b *testing.B) {
+		for b.Loop() {
+			if _, err := s.add(b.Context(), extra, ""); err != nil {
+				b.Fatal(err)
+			}
+			s.remove(b.Context(), extra.Endpoint)
+		}
+	})
+	b.Run("read all", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			stored(b, s)
+		}
+	})
 }
 
 func BenchmarkBroadcast5000(b *testing.B) {
 	s, fake := newTestService(b, maxSubscriptions)
 	fill(b, s.store, maxSubscriptions)
 	for b.Loop() {
-		s.broadcast("p1", message{Title: "A title", Body: "An excerpt", URL: site, Tag: "p1"})
+		s.broadcast("p1", message{Title: "A title", Body: "An excerpt", URL: site, Tag: "p1"}, stored(b, s.store))
 	}
 	b.ReportMetric(float64(fake.count())/float64(b.N), "messages/op")
 }
