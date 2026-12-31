@@ -73,7 +73,7 @@ The host has no inbound ports except SSH from one fixed IPv6 address. Everything
 1. Create a Lightsail instance with Debian and the 1 GB IPv6-only plan, in `ap-south-1`. In its firewall, allow only SSH, and only from your IPv6 address.
 2. Copy the repo to `/opt/inovus-blogs`, then run `sudo ./scripts/bootstrap-host.sh` and log in again.
 3. `cp .env.example .env && chmod 600 .env`, then fill it in. Generate the two MySQL passwords with `openssl rand -hex 24`.
-4. In Cloudflare, create a tunnel and put its token in `.env`. Add the public hostname `blog.inovuslabs.org` → `http://ghost:2368`. The `blog` DNS record must be a proxied CNAME to `<tunnel-id>.cfargotunnel.com`.
+4. In Cloudflare, create a tunnel and put its token in `.env`. Add the public hostname `blog.inovuslabs.org` → `http://ghost:2368`, and above it the same hostname with the path `^/push/` → `http://extras:8081`. The `blog` DNS record must be a proxied CNAME to `<tunnel-id>.cfargotunnel.com`.
 5. Start MySQL and load the latest backup from R2: the database, then the content archive, which holds the Nova theme, routes and redirects.
 
    ```sh
