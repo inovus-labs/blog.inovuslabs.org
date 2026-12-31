@@ -50,6 +50,8 @@ if grep -q '^VAPID_PRIVATE_KEY=.' .env && ! grep -qE "^MYSQL_EXTRAS_PASSWORD=[\"
   log "nothing changed: .env needs a line MYSQL_EXTRAS_PASSWORD=<letters and digits>, from openssl rand -hex 24"
   exit 1
 fi
+# Placing the new compose file first would break the nightly backups too.
+tar -xOf "$tarball" docker-compose.yml | docker compose -f - config --quiet || { log "nothing changed: .env lacks a required setting"; exit 1; }
 
 log "backing up"
 sudo systemctl start inovus-blogs-backup || { log "backup failed, nothing changed"; exit 1; }
