@@ -82,6 +82,8 @@ services:
       bulkEmail__mailgun__baseUrl: https://kiosk-cms.inovuslabs.org/v3
       bulkEmail__mailgun__domain: blogs.inovuslabs.org
       bulkEmail__mailgun__apiKey: ${MAILGUN_API_KEY:?}
+      # Mailgun refuses requests with 10 or more recipients from a new account.
+      bulkEmail__batchSize: "9"
 
       # Lets Cloudflare cache pages for anonymous visitors this long. extras clears them on every
       # change, so a page can be this stale only if a purge fails. Member and staff pages stay private.
